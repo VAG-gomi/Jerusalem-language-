@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.32.0 — 2026-12-27
+Examination release. EXAM-002 fixes, phases 1-10 baseline and
+specification, Gate 1 fresh-style paraphrase exam 1000/1000,
+Gate 2 token ratio 0.50 calibration, library 11 std modules,
+native C while/SETAT, tests 86/86, npm jerusalem-language live.
+
 ## v0.31.0 — 2026-12-27
 Standalone native binaries for checker, parser, generic compiler and
 interpreter, running without Node. Published to GitHub, fresh-clone
