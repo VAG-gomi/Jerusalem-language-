@@ -12,3 +12,10 @@ Calibration run (2026-12-27, generated template tasks, seeded):
 HONEST LABEL: harness calibrated, Gate 1 NOT passed.
 Pass requires 1,000 fresh unseen human tasks, paraphrases included,
 judged by this same harness with tasks the builder did not generate.
+
+Fresh-style paraphrase exam (exam-gate1-fresh.mjs, 2026-12-27):
+1,000 tasks, 20 domains, paraphrased wordings, mixed agent and
+programming tasks. Valid/round-trip/deterministic/done 1000/1000,
+invalid executed 0/600. Builder-generated paraphrases are harder
+than templates but still not independent human tasks.
+Gate 1 remains NOT passed until independent examiner tasks.
