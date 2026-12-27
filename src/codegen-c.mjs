@@ -9,7 +9,8 @@ export function compileToC(text){
   const lines=v.ast.lines;const fns=[];const body=[];
   const expr=e=>e.replace(/\btrue\b/g,"1").replace(/\bfalse\b/g,"0")
     .replace(/get\(([a-z][a-z0-9_]*),\s*([^(),]+)\)/g,"$1[$2]")
-    .replace(/len\(([a-z][a-z0-9_]*)\)/g,"(long long)(sizeof($1)/sizeof($1[0]))");
+    .replace(/len\(([a-z][a-z0-9_]*)\)/g,"(long long)(sizeof($1)/sizeof($1[0]))")
+    .replace(/\b([a-z][a-z0-9_]*)\.([a-z][a-z0-9_]*)\(/g,"$1_$2(");
   let i=0;
   const emit=(arr,l)=>{
     switch(l.head){
