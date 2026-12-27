@@ -1,0 +1,10 @@
+{
+  "description": "Jerusalem v0.5: JEPA-format agent language, strong language first, future Jerusalem model later. AGI-like name not claimed; BARS.md gates decide.",
+  "name": "jerusalem",
+  "private": true,
+  "scripts": {
+    "test": "node --test"
+  },
+  "type": "module",
+  "version": "0.31.0"
+}

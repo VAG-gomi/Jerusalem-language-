@@ -1,0 +1,366 @@
+import {createHash} from "node:crypto";
+import {validate,stem} from "./validator.mjs";
+import {parse} from "./parser.mjs";
+import fs from "node:fs";import path from "node:path";
+import {BUILTINS} from "./builtins.mjs";
+import {fileURLToPath} from "node:url";
+const STD_DIR=path.join(path.dirname(fileURLToPath(import.meta.url)),"..","std");
+import {evalExpr,evalExprSync} from "./expr.mjs";
+// Jerusalem deterministic reference runtime: agent lines + programming core
+// (SET/WHEN/ELSE/LOOP/FN/RETURN/PRINT) + JEPA verbs. Only registered tools
+// can run; the language itself has no hands. Hash-chained trace proof.
+const sha=s=>createHash("sha256").update(s).digest("hex");
+export function verifyTrace(trace){
+  let prev="GENESIS";
+  for(const [i,e] of trace.entries()){
+    if(e.i!==i||e.prev!==prev)return false;
+    if(e.hash!==sha(`${prev}|${i}|${e.head}|${e.frame}|${e.result??""}`))return false;
+    prev=e.hash;
+  }
+  return true;
+}
+class Env{
+  constructor(parent=null){this.vars=new Map();this.parent=parent;}
+  has(k){return this.vars.has(k)||(this.parent?.has(k)??false);}
+  get(k){return this.vars.has(k)?this.vars.get(k):this.parent?.get(k);}
+  set(k,v){this.vars.set(k,v);}
+}
+export function createRuntime({tools={},delegates={},memory={},timeoutMs=5000,
+  jepa=null,maxSteps=1000000,traceMode="full",importDir=null}={}){
+  const mem=new Map(Object.entries(memory));
+  const links=new Map();
+  const link=(a,b)=>{
+    for(const [x,y] of [[a,b],[b,a]]){
+      if(!links.has(x))links.set(x,new Set());
+      links.get(x).add(y);
+    }
+    if(mem.has(a))mem.set(b,mem.get(a)); else if(mem.has(b))mem.set(a,mem.get(b));
+  };
+  const remember=(k,v)=>{
+    const seen=new Set([k]),queue=[k];
+    while(queue.length){const cur=queue.pop();mem.set(cur,v);
+      for(const other of links.get(cur)||[])if(!seen.has(other)){seen.add(other);queue.push(other);}}
+  };
+  const splitTop=s=>{const out=[];let depth=0,cur="",quote=null;
+    for(const c of s){
+      if(quote){cur+=c;if(c===quote)quote=null;continue;}
+      if(c==='"'||c==="'"){quote=c;cur+=c;continue;}
+      if(c==="(")depth++;if(c===")")depth--;
+      if(c===","&&depth===0){out.push(cur.trim());cur="";continue;}
+      cur+=c;}
+    if(cur.trim())out.push(cur.trim());return out;};
+  async function run(text){
+    const v=validate(text);
+    if(v.verdict!=="PASS")return {status:"REPAIR",reason:v.reason,trace:[],proof:null,results:[],output:[]};
+    let L=v.ast.lines;
+    try{
+      const expand=(lines,seen)=>{
+        const out=[];
+        for(const l of lines){
+          if(l.head!=="IMPORT"){out.push(l);continue;}
+          const name=l.frame.trim();
+          if(seen.has(name))throw new Error(`import cycle ${name}`);
+          let file=importDir?path.join(importDir,`${name}.jerusalem`):null;
+          if(file&&!path.resolve(file).startsWith(path.resolve(importDir)))
+            throw new Error("import escapes importDir");
+          if(!file||!fs.existsSync(file)){
+            const stdFile=path.join(STD_DIR,`${name}.jerusalem`);
+            if(fs.existsSync(stdFile))file=stdFile;
+            else throw new Error(`import not found ${name}`);
+          }
+          const imported=parse(fs.readFileSync(file,"utf8")).lines;
+          for(const il of imported)
+            if(["ACT","DELEGATE","ASK"].includes(il.head))
+              throw new Error(`import ${name} cannot act: ${il.head} detained`);
+          out.push(...expand(imported,new Set([...seen,name])));
+        }
+        return out;
+      };
+      L=expand(L,new Set());
+    }catch(e){return {status:"FAIL",reason:e.message,trace:[],proof:null,results:[],output:[]};}
+
+    const trace=[],results=[],output=[];
+    let prev="GENESIS",last=null,status="DONE",reason=null,steps=0;
+    const contextLines=[];let lastEnergy=null,costBudget=null,targetSpec=null;
+    const functions=new Map();
+    // block matching
+    const match=new Map(),elseOf=new Map(),stack=[];
+    L.forEach((l,i)=>{
+      if(["WHEN","LOOP","FN","MODULE"].includes(l.head))stack.push(i);
+      else if(l.head==="ELSE")elseOf.set(stack[stack.length-1],i);
+      else if(l.head==="END"){const open=stack.pop();match.set(open,i);match.set(i,open);
+      if(elseOf.has(open))match.set(elseOf.get(open),i);}
+    });
+    const candidate=spec=>{const m=spec.trim().match(/^([A-Z]+)\s+(.+)$/);
+      if(!m)throw new Error(`candidate needs HEAD words form: ${spec}`);
+      return `${m[1]} [${m[2]}]`;};
+    const needJepa=()=>{if(!jepa)throw new Error("JEPA verbs need a trained JEPA injected into runtime");};
+    const record=(l,result)=>{
+      if(traceMode==="summary"&&["SET","WHEN","ELSE","LOOP","END","PRINT"].includes(l.head))return;
+      const e={i:trace.length,head:l.head,frame:l.frame,result:result??null,prev};
+      e.hash=sha(`${prev}|${e.i}|${e.head}|${e.frame}|${e.result??""}`);
+      trace.push(e);prev=e.hash;
+    };
+    const globalEnv=new Env();
+    async function callFn(name,args){
+      if(name==="get"){const [arr,idx]=args;
+        if(!Array.isArray(arr))throw new Error("get needs a list");
+        if(idx<0||idx>=arr.length)throw new Error(`index ${idx} out of bounds len ${arr.length}`);
+        return arr[idx];}
+      if(name==="len"){if(!Array.isArray(args[0]))throw new Error("len needs a list");
+        return args[0].length;}
+      if(name==="sum"){if(!Array.isArray(args[0]))throw new Error("sum needs a list");
+        return args[0].reduce((a,x)=>a+Number(x),0);}
+      if(name==="getf"){const [obj,field]=args;
+        if(!obj||typeof obj!=="object"||Array.isArray(obj))
+          throw new Error("getf needs a record");
+        if(!(field in obj))throw new Error(`no field ${field}`);
+        return obj[field];}
+      if(name in BUILTINS)return BUILTINS[name](...args);
+      const fn=functions.get(name);
+      if(!fn)throw new Error(`unknown function ${name}`);
+      if(args.length!==fn.params.length)
+        throw new Error(`${name} expects ${fn.params.length} args, got ${args.length}`);
+      const env=new Env(globalEnv);
+      fn.params.forEach((p,i)=>env.set(p,args[i]));
+      const sig=await execRange(fn.start+1,fn.end,env);
+      return sig?.returnValue??null;
+    }
+    const ev=async(expr,env)=>{try{return evalExprSync(expr,env);}
+      catch(e){if(e.message==="__needs_async__")return evalExpr(expr,env,callFn);throw e;}};
+    // returns signal {halt} or {returnValue} or null
+    async function execRange(start,end,env){
+      const loopState=new Map();
+      let pc=start;
+      while(pc<end){
+        if(++steps>maxSteps)throw new Error(`step cap ${maxSteps} exceeded (infinite loop?)`);
+        const l=L[pc];
+        if(traceMode!=="summary"&&
+           !["CONTEXT","TARGET","PREDICT","ENERGY","ROLLOUT","COST"].includes(l.head)){
+          contextLines.push(`${l.head} [${l.frame}]`);
+          if(contextLines.length>64)contextLines.splice(0,32);}
+        try{
+          if(l.head==="MODULE"){
+            const mod=l.frame.trim(),end=match.get(pc);
+            for(let i=pc+1;i<end;i++)if(L[i].head==="FN"){
+              const parts=L[i].frame.trim().split(/\s+/);
+              functions.set(`${mod}.${parts[0]}`,
+                {params:parts.slice(1),start:i,end:match.get(i)});
+            }
+            record(l,"module "+mod);pc=end+1;continue;
+          }
+          if(l.head==="LIST"){
+            const m=l.frame.match(/^([a-z][a-z0-9_]*)\s*=\s*(.*)$/);
+            const items=m[2].trim()?splitTop(m[2]):[];
+            const values=[];
+            for(const it of items)values.push(await ev(it,env));
+            env.set(m[1],values);last=values;record(l,JSON.stringify(values));pc++;continue;
+          }
+          if(l.head==="PUSH"){
+            const [name,...rest]=splitTop(l.frame);
+            const arr=env.get(name.trim());
+            if(!Array.isArray(arr))throw new Error(`PUSH needs a list ${name}`);
+            arr.push(await ev(rest.join(","),env));last=arr;
+            record(l,JSON.stringify(arr));pc++;continue;
+          }
+          if(l.head==="SETAT"){
+            const parts=splitTop(l.frame);
+            const arr=env.get(parts[0].trim());
+            if(!Array.isArray(arr))throw new Error("SETAT needs a list");
+            const idx=Number(await ev(parts[1],env));
+            if(idx<0||idx>=arr.length)throw new Error(`index ${idx} out of bounds len ${arr.length}`);
+            arr[idx]=await ev(parts.slice(2).join(","),env);last=arr;
+            record(l,JSON.stringify(arr));pc++;continue;
+          }
+          if(l.head==="RECORD"){
+            const m=l.frame.match(/^([a-z][a-z0-9_]*)\s*=\s*(.*)$/);
+            const obj={};
+            for(const part of m[2].trim()?splitTop(m[2]):[]){
+              const fm=part.match(/^([a-z][a-z0-9_]*)\s*:\s*(.+)$/);
+              if(!fm)throw new Error(`RECORD field needs name: value, got ${part}`);
+              obj[fm[1]]=await ev(fm[2],env);
+            }
+            env.set(m[1],obj);last=obj;record(l,JSON.stringify(obj));pc++;continue;
+          }
+          if(l.head==="SETF"){
+            const parts=splitTop(l.frame);
+            const obj=env.get(parts[0].trim());
+            if(!obj||typeof obj!=="object"||Array.isArray(obj))
+              throw new Error("SETF needs a record");
+            obj[parts[1].trim()]=await ev(parts.slice(2).join(","),env);
+            last=obj;record(l,JSON.stringify(obj));pc++;continue;
+          }
+          if(l.head==="FN"){
+            const parts=l.frame.trim().split(/\s+/);
+            functions.set(parts[0],{params:parts.slice(1),start:pc,end:match.get(pc)});
+            record(l,"defined");pc=match.get(pc)+1;continue;
+          }
+          if(l.head==="RETURN"){
+            const value=await ev(l.frame,env);record(l,String(value));
+            return {returnValue:value};
+          }
+          if(l.head==="SET"){
+            const m=l.frame.match(/^([a-z][a-z0-9_]*)\s*=\s*(.+)$/);
+            const value=await ev(m[2],env);
+            env.set(m[1],value);last=value;
+            if(env===globalEnv)mem.set(m[1],String(value));
+            record(l,String(value));pc++;continue;
+          }
+          if(l.head==="PRINT"){
+            const value=await ev(l.frame,env);
+            output.push(value);last=value;record(l,String(value));pc++;continue;
+          }
+          if(l.head==="WHEN"){
+            const ok=Boolean(await ev(l.frame,env));record(l,ok?"true":"false");
+            pc=ok?pc+1:(elseOf.has(pc)?elseOf.get(pc)+1:match.get(pc)+1);continue;
+          }
+          if(l.head==="ELSE"){record(l,null);pc=match.get(pc)+1;continue;}
+          if(l.head==="LOOP"){
+            let st=loopState.get(pc);
+            if(!st){
+              const m=l.frame.match(/^([a-z][a-z0-9_]*)\s+from\s+(.+)\s+to\s+(.+)$/);
+              if(m)st={kind:"for",var:m[1],cur:Number(await ev(m[2],env)),
+                end:Number(await ev(m[3],env))};
+              else st={kind:"while",expr:l.frame.replace(/^while\s+/,"")};
+              loopState.set(pc,st);
+              if(st.kind==="for")env.set(st.var,st.cur);
+            }
+            const go=st.kind==="for"?st.cur<=st.end:Boolean(await ev(st.expr,env));
+            record(l,go?"iterate":"done");
+            if(!go){loopState.delete(pc);pc=match.get(pc)+1;}
+            else pc++;
+            continue;
+          }
+          if(l.head==="END"){
+            const open=match.get(pc);
+            if(L[open].head==="LOOP"){
+              const st=loopState.get(open);
+              if(st?.kind==="for"){st.cur++;env.set(st.var,st.cur);}
+              record(l,"loop-back");pc=open;continue;
+            }
+            record(l,null);pc++;continue;
+          }
+          if(l.head==="ACT"||l.head==="DELEGATE"){
+            const m=l.frame.match(/^([a-z][a-z0-9_-]*)\s*:\s*(.*)$/);
+            if(!m)throw new Error(`${l.head} needs tool form [name: args]`);
+            const [,name,argText]=m;
+            if(v.held.includes(stem(name)))throw new Error(`detention: tool ${name} is held`);
+            const fn=l.head==="ACT"?tools[name]:delegates[name];
+            if(!fn)throw new Error(`unregistered ${l.head==="ACT"?"tool":"delegate"} ${name}`);
+            const args=argText?argText.split(",").map(x=>x.trim()):[];
+            let timer;
+            try{last=await Promise.race([fn(args,{memory:Object.fromEntries(mem),held:v.held}),
+              new Promise((_,rej)=>{timer=setTimeout(()=>rej(new Error(`tool timeout ${timeoutMs}ms`)),timeoutMs);})]);}
+            finally{clearTimeout(timer);}
+            results.push({tool:name,args,result:last});
+            record(l,String(last));pc++;continue;
+          }
+          if(l.head==="REMEMBER"){
+            const m=l.frame.match(/^([a-z][a-z0-9_-]*)\s*:\s*(.*)$/);
+            if(!m)throw new Error("REMEMBER needs [key: value]");
+            remember(m[1],m[2]);record(l,m[2]);pc++;continue;
+          }
+          if(l.head==="LINK"){
+            const m=l.frame.match(/^([a-z][a-z0-9_-]*)\s*=\s*([a-z][a-z0-9_-]*)$/);
+            if(!m)throw new Error("LINK needs [key = key]");
+            link(m[1],m[2]);record(l,"linked");pc++;continue;
+          }
+          if(l.head==="VERIFY"){
+            const eq=l.frame.match(/^last\s*==\s*(.*)$/);
+            const has=l.frame.match(/^contains:\s*(.*)$/);
+            let ok;
+            if(eq)ok=String(last)===eq[1].trim();
+            else if(has)ok=String(last).includes(has[1].trim());
+            else ok=Boolean(await ev(l.frame,env));
+            record(l,ok?"pass":"fail");
+            if(!ok){status="FAIL";reason=`VERIFY failed: last=${last}`;return {halt:true};}
+            pc++;continue;
+          }
+          if(l.head==="CONTEXT"){contextLines.push(`JSD [${l.frame}]`);record(l,"context");pc++;continue;}
+          if(l.head==="TARGET"){targetSpec=l.frame;record(l,"target");pc++;continue;}
+          if(l.head==="COST"){
+            costBudget=Number(l.frame.match(/\d+(\.\d+)?/)[0]);
+            record(l,String(costBudget));pc++;continue;
+          }
+          if(l.head==="PREDICT"){
+            needJepa();
+            const cand=candidate(l.frame==="target"&&targetSpec?targetSpec:l.frame);
+            lastEnergy=jepa.energy(contextLines.length?contextLines:["JSD [empty]"],cand);
+            last=lastEnergy;results.push({tool:"PREDICT",args:[cand],result:lastEnergy});
+            record(l,lastEnergy.toFixed(6));
+            if(costBudget!==null&&lastEnergy>costBudget){
+              status="FAIL";reason=`COST exceeded: energy ${lastEnergy.toFixed(4)} > ${costBudget}`;
+              return {halt:true};}
+            pc++;continue;
+          }
+          if(l.head==="ROLLOUT"){
+            needJepa();
+            const ctx=[...(contextLines.length?contextLines:["JSD [empty]"])];
+            let total=0;
+            for(const spec of l.items){const cand=candidate(spec);
+              total+=jepa.energy(ctx,cand);ctx.push(cand);}
+            lastEnergy=total;last=total;
+            results.push({tool:"ROLLOUT",args:l.items,result:total});
+            record(l,total.toFixed(6));
+            if(costBudget!==null&&total>costBudget){
+              status="FAIL";reason=`COST exceeded: rollout energy ${total.toFixed(4)} > ${costBudget}`;
+              return {halt:true};}
+            pc++;continue;
+          }
+          if(l.head==="ENERGY"){
+            if(lastEnergy===null)throw new Error("ENERGY before PREDICT");
+            const max=Number(l.frame.match(/\d+(\.\d+)?/)[0]);
+            const ok=lastEnergy<=max;record(l,ok?"pass":"surprise");
+            if(!ok){status="FAIL";reason=`ENERGY surprise ${lastEnergy.toFixed(4)} > ${max}: SHK, ask or replan`;
+              return {halt:true};}
+            pc++;continue;
+          }
+          if(l.head==="ASK"){record(l,"waiting");status="WAITING";reason=l.frame;return {halt:true};}
+          if(l.head==="STOP"){record(l,"stopped");status="STOPPED";return {halt:true};}
+          record(l,null);pc++;
+        }catch(e){
+          record(l,"error: "+e.message);status="FAIL";reason=e.message;
+          return {halt:true};
+        }
+      }
+      return null;
+    }
+    try{await execRange(0,L.length,globalEnv);}
+    catch(e){status="FAIL";reason=e.message;}
+    return {status,reason,trace,proof:prev,results,output,steps,
+      vars:Object.fromEntries(globalEnv.vars),
+      memory:Object.fromEntries(mem),traceValid:verifyTrace(trace)};
+  }
+  return {run,
+    snapshot:()=>({memory:Object.fromEntries(mem),
+      links:Object.fromEntries([...links].map(([k,s])=>[k,[...s]]))}),
+    restore:snap=>{mem.clear();Object.entries(snap.memory||{}).forEach(([k,v])=>mem.set(k,v));
+      links.clear();Object.entries(snap.links||{}).forEach(([k,arr])=>links.set(k,new Set(arr)));}};
+}
+export const demoTools={
+  echo:args=>args.join(", "),
+  add:args=>args.reduce((a,x)=>a+Number(x),0),
+  upper:args=>args.join(" ").toUpperCase(),
+  count:args=>args.join(" ").length,
+};
+
+// Detention-gated file tools: host registers them, paths cannot
+// escape the given directory. Language has no hands of its own.
+export function fileTools(dir){
+  const safe=name=>{
+    const file=path.join(dir,String(name));
+    if(!path.resolve(file).startsWith(path.resolve(dir)))
+      throw new Error("path escapes file directory");
+    return file;
+  };
+  return {
+    readfile:args=>fs.readFileSync(safe(args[0]),"utf8"),
+    writefile:args=>{fs.mkdirSync(dir,{recursive:true});
+      fs.writeFileSync(safe(args[0]),args.slice(1).join(" "));return "written";},
+    listfiles:()=>fs.existsSync(dir)?fs.readdirSync(dir).join(","):"",
+  };
+}
+export function clockTools(now=()=>new Date()){
+  return {today:()=>now().toISOString().slice(0,10),
+          nowms:()=>now().getTime()};
+}

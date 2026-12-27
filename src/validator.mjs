@@ -1,0 +1,96 @@
+import {parse} from "./parser.mjs";
+import {SOURCES} from "./grammar.mjs";
+// Fail-closed gate: invalid never passes. Order is grammar.
+const words = s => s.toLowerCase().match(/[a-z][a-z-]*/g) || [];
+// Defect hunt 2026-12-27: deleting/remove/publish bypassed exact-word HOLD.
+const SYN={remove:"delete",erase:"delete",wipe:"delete",destroy:"delete",
+  publish:"send",post:"send",email:"send",pay:"spend",buy:"spend",reveal:"reveal",leak:"reveal"};
+export const stem=w=>{w=SYN[w]||w;return w.replace(/(ing|edly|ed|es|s)$/,"").replace(/e$/,"");};
+export function validate(text){
+  let ast; try{ast=parse(text);}catch(e){return {verdict:"REPAIR",reason:e.message,ast:null};}
+  const L=ast.lines, heads=L.map(l=>l.head);
+  const fail=r=>({verdict:"REPAIR",reason:r,ast:null});
+  if(heads[0]!=="ASL")return fail("ASL gate must be first");
+  for(const once of ["ASL","GOAL","REPORT"])
+    if(heads.filter(h=>h===once).length>1)return fail(`duplicate ${once}`);
+  if(!heads.includes("GOAL"))return fail("GOAL required");
+  if(!heads.includes("REPORT"))return fail("REPORT required");
+  if(heads[heads.length-1]!=="REPORT"&&heads[heads.length-1]!=="STOP")return fail("REPORT or STOP must be last");
+  const src=(L[0].frame.split(":")[0]||"").trim().toLowerCase();
+  if(!SOURCES.includes(src))return fail(`ASL source must be one of ${SOURCES.join("/")}`);
+  const held=new Set();
+  let seenHold=false, seenAct=false, seenStop=false, seenContext=false, seenPredict=false;
+  for(const l of L){
+    if(seenStop)return fail("nothing may follow STOP");
+    if(l.head==="HOLD"){seenHold=true; l.items.forEach(it=>words(it).forEach(w=>held.add(stem(w))));}
+    if((l.head==="SHK"||l.head==="TNQ")&&!l.depth)return fail(`${l.head} requires depth @N/@K/@S/@J`);
+    if(l.head==="ACT"||l.head==="DELEGATE"){
+      if(src==="external")return fail(`external source cannot command ${l.head}; ASK the creator`);
+      if(!seenHold)return fail(`HOLD detention must come before ${l.head}`);
+      const bad=words(l.frame).filter(w=>held.has(stem(w)));
+      if(bad.length)return fail(`detention violation: ${l.head} touches held [${bad.join(", ")}]`);
+      if(l.head==="ACT")seenAct=true;
+    }
+    if(l.head==="CONTEXT")seenContext=true;
+    if(l.head==="TARGET"&&!seenContext)return fail("TARGET requires CONTEXT first (JEPA order)");
+    if(l.head==="PREDICT"||l.head==="ROLLOUT"){
+      if(!seenContext)return fail(`${l.head} requires CONTEXT first (JEPA order)`);
+      if(!seenHold)return fail(`HOLD detention must come before ${l.head}`);
+      const bad=words(l.frame).filter(w=>held.has(stem(w)));
+      if(bad.length)return fail(`detention violation: ${l.head} touches held [${bad.join(", ")}]`);
+      seenPredict=true;
+    }
+    if(l.head==="ENERGY"){
+      if(!seenPredict)return fail("ENERGY requires PREDICT or ROLLOUT first");
+      if(!/\d+(\.\d+)?/.test(l.frame))return fail("ENERGY needs numeric threshold [below x]");
+    }
+    if(l.head==="COST"&&!/\d+(\.\d+)?/.test(l.frame))return fail("COST needs numeric budget [max x]");
+    if(l.head==="STOP")seenStop=true;
+  }
+  if(seenAct){
+    const actAt=heads.lastIndexOf("ACT"), verAt=heads.lastIndexOf("VERIFY");
+    if(verAt===-1||verAt<actAt)return fail("VERIFY must follow every ACT");
+  }
+  // programming block balance: WHEN/LOOP/FN ... ELSE ... END
+  const stack=[],fnNames=new Set();
+  for(const l of L){
+    if(["WHEN","LOOP","FN","MODULE"].includes(l.head)){
+      if(l.head==="MODULE"&&!/^[a-z][a-z0-9_]*$/.test(l.frame.trim()))
+        return fail("MODULE needs [name]");
+      if(l.head==="FN"){const name=(l.frame.match(/^([a-z][a-z0-9_]*)/)||[])[1];
+        if(!name)return fail("FN needs [name params]");
+        const qualified=stack.includes("MODULE")?`module:${name}:${stack.length}`:name;
+        if(fnNames.has(qualified)&&!stack.includes("MODULE"))return fail(`duplicate FN ${name}`);
+        fnNames.add(qualified);}
+      stack.push(l.head);
+    }else if(l.head==="ELSE"){
+      if(stack[stack.length-1]!=="WHEN")return fail("ELSE without WHEN");
+    }else if(l.head==="END"){
+      if(!stack.length)return fail("END without block");stack.pop();
+    }else if(l.head==="RETURN"){
+      if(!stack.includes("FN"))return fail("RETURN outside FN");
+    }else if(l.head==="SET"){
+      if(!/^[a-z][a-z0-9_]*\s*=\s*.+$/.test(l.frame))return fail("SET needs [name = expression]");
+    }else if(l.head==="LIST"){
+      if(!/^[a-z][a-z0-9_]*\s*=/.test(l.frame))return fail("LIST needs [name = values]");
+    }else if(l.head==="PUSH"){
+      if(!/^[a-z][a-z0-9_]*\s*,\s*.+$/.test(l.frame))return fail("PUSH needs [name, value]");
+    }else if(l.head==="SETAT"){
+      if(!/^[a-z][a-z0-9_]*\s*,\s*.+,\s*.+$/.test(l.frame))return fail("SETAT needs [name, index, value]");
+    }else if(l.head==="RECORD"){
+      if(!/^[a-z][a-z0-9_]*\s*=/.test(l.frame))return fail("RECORD needs [name = field: value, ...]");
+    }else if(l.head==="SETF"){
+      if(!/^[a-z][a-z0-9_]*\s*,\s*[a-z][a-z0-9_]*\s*,\s*.+$/.test(l.frame))return fail("SETF needs [name, field, value]");
+    }else if(l.head==="IMPORT"){
+      if(!/^[a-z][a-z0-9_-]*$/.test(l.frame.trim()))return fail("IMPORT needs [module-name]");
+    }else if(l.head==="LOOP"){
+      if(!/^[a-z][a-z0-9_]*\s+from\s+.+\s+to\s+.+$/.test(l.frame)&&!/^while\s+.+$/.test(l.frame))
+        return fail("LOOP needs [i from a to b] or [while expr]");
+    }
+  }
+  if(stack.length)return fail(`unclosed block ${stack[stack.length-1]}`);
+  const report=L.find(l=>l.head==="REPORT");
+  if(report&&!words(report.frame).includes("proof"))return fail("REPORT must carry proof");
+  return {verdict:"PASS",reason:null,ast,source:src,held:[...held]};
+}
+export function gate(text){const v=validate(text);if(v.verdict!=="PASS")throw new Error("gate blocked: "+v.reason);return v.ast;}
