@@ -72,7 +72,7 @@ Measured, reproduce with the commands in SCORES.md:
 - JEPA held-out next-thought ranking 88.8% vs 20% chance
 - Native loop100k+fib20 combined 2.9ms, identical to interpreter
 
-Honest limits: Gates 1-4 unpassed, token ratio 0.73 vs bar 0.50,
+Honest limits: Gates 1-4 unpassed, token ratio 0.50 calibration vs bar 0.50,
 library young, full independence and Z tier still ahead. See BARS.md,
 TIERS.md, INDEPENDENCE.md. Achieve first, claim after.
 

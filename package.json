@@ -1,10 +1,48 @@
 {
-  "description": "Jerusalem v0.5: JEPA-format agent language, strong language first, future Jerusalem model later. AGI-like name not claimed; BARS.md gates decide.",
-  "name": "jerusalem",
-  "private": true,
+  "description": "Jerusalem: JEPA-family agent and programming language. JEPA foresees, Jerusalem reasons and detains, proof judges.",
+  "name": "jerusalem-language",
+  "private": false,
   "scripts": {
     "test": "node --test"
   },
   "type": "module",
-  "version": "0.31.0"
+  "version": "0.31.1",
+  "license": "MIT",
+  "main": "src/index.mjs",
+  "exports": {
+    ".": "./src/index.mjs"
+  },
+  "bin": {
+    "jerusalem": "src/cli.mjs"
+  },
+  "files": [
+    "src",
+    "std",
+    "examples",
+    "selfhost",
+    "editor",
+    "browser",
+    "*.md",
+    "exam-gate1.mjs",
+    "exam-gate1-fresh.mjs",
+    "exam-gate2.mjs",
+    "exam002.mjs",
+    "phase7-jepa-exam.mjs",
+    "bench.mjs",
+    "bench-programming.mjs",
+    "train-jepa-traces.mjs",
+    "jepa-weights.json",
+    "install.sh",
+    "LICENSE"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/VAG-gomi/Jerusalem-language-.git"
+  },
+  "keywords": [
+    "programming-language",
+    "jepa",
+    "ai-agents",
+    "deterministic"
+  ]
 }
