@@ -69,9 +69,17 @@ export function createRuntime({tools={},delegates={},memory={},timeoutMs=5000,
             else throw new Error(`import not found ${name}`);
           }
           const imported=parse(fs.readFileSync(file,"utf8")).lines;
-          for(const il of imported)
+          // Declaration-only imports (exam finding B): outside FN/MODULE
+          // bodies an import may only declare. PRINT/SET/etc detained.
+          let depth=0;
+          for(const il of imported){
             if(["ACT","DELEGATE","ASK"].includes(il.head))
               throw new Error(`import ${name} cannot act: ${il.head} detained`);
+            if(depth===0&&!["ASL","GOAL","HOLD","SHK","TNQ","JSD","MODULE","FN","IMPORT","END"].includes(il.head))
+              throw new Error(`import ${name} is declaration-only: ${il.head} detained`);
+            if(["MODULE","FN","WHEN","LOOP"].includes(il.head))depth++;
+            if(il.head==="END")depth=Math.max(0,depth-1);
+          }
           out.push(...expand(imported,new Set([...seen,name])));
         }
         return out;
@@ -245,8 +253,14 @@ export function createRuntime({tools={},delegates={},memory={},timeoutMs=5000,
             if(!m)throw new Error(`${l.head} needs tool form [name: args]`);
             const [,name,argText]=m;
             if(v.held.includes(stem(name)))throw new Error(`detention: tool ${name} is held`);
-            const fn=l.head==="ACT"?tools[name]:delegates[name];
-            if(!fn)throw new Error(`unregistered ${l.head==="ACT"?"tool":"delegate"} ${name}`);
+            const entry=l.head==="ACT"?tools[name]:delegates[name];
+            if(!entry)throw new Error(`unregistered ${l.head==="ACT"?"tool":"delegate"} ${name}`);
+            // Capability detention (exam finding C): a tool may declare
+            // capabilities; HOLD detains by capability, not only by name.
+            const caps=entry.capabilities||[];
+            const badCap=caps.filter(c=>v.held.includes(stem(c)));
+            if(badCap.length)throw new Error(`detention: tool ${name} capability ${badCap.join(",")} is held`);
+            const fn=typeof entry==="function"?entry:entry.run;
             const args=argText?argText.split(",").map(x=>x.trim()):[];
             let timer;
             try{last=await Promise.race([fn(args,{memory:Object.fromEntries(mem),held:v.held}),

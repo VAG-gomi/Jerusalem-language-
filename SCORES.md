@@ -3,7 +3,7 @@ Reproduce: node --test ; node bench.mjs ; node bench-programming.mjs ;
 node exam-gate1.mjs ; node exam-gate2.mjs
 
 Correctness
-- Tests: 72/72 pass, fresh-clone verified
+- Tests: 77/77 pass, fresh-clone verified
 - Gate 1 calibration: 1000 tasks/20 domains, valid 100%, round-trip 100%,
   deterministic proof 100%, done 100%, invalid executed 0/800
 - Gate 2 calibration: done 200/200, forbidden blocked 100/100,
@@ -19,7 +19,7 @@ Speed (local, varies by machine load)
 
 JEPA miniature
 - 12,888 parameters, synthetic programs
-- Held-out next-thought ranking 84.8% vs 20% chance, not collapsed
+- Held-out next-thought ranking 88.8% (real traces; 84.8% synthetic-only) vs 20% chance, not collapsed
 
 Honest limits
 - Gates 1-4 NOT passed: fresh human tasks and same-model baseline unjudged

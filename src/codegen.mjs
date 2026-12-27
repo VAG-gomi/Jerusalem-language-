@@ -44,8 +44,17 @@ export function compileToJs(text,{maxSteps=10000000,importDir=null}={}){
         else throw new Error(`import not found ${m[1]}`);
       }
       const imported=fs.readFileSync(file,"utf8");
-      if(/^\s*(ACT|DELEGATE|ASK) \[/m.test(imported))
-        throw new Error(`import ${m[1]} cannot act: detained`);
+      {let depth=0;
+       for(const line of imported.split(/\r?\n/)){
+         const hm=line.trim().match(/^([A-Z]+)/); if(!hm)continue;
+         const head=hm[1];
+         if(["ACT","DELEGATE","ASK"].includes(head))
+           throw new Error(`import ${m[1]} cannot act: detained`);
+         if(depth===0&&!["ASL","GOAL","HOLD","SHK","TNQ","JSD","MODULE","FN","IMPORT","END"].includes(head))
+           throw new Error(`import ${m[1]} is declaration-only: ${head} detained`);
+         if(["MODULE","FN","WHEN","LOOP"].includes(head))depth++;
+         if(head==="END")depth=Math.max(0,depth-1);
+       }}
       return expand(imported,new Set([...seen,m[1]])).split(/\r?\n/);
     }).join("\n");
   };

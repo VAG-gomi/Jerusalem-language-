@@ -4,7 +4,10 @@ import {SOURCES} from "./grammar.mjs";
 const words = s => s.toLowerCase().match(/[a-z][a-z-]*/g) || [];
 // Defect hunt 2026-12-27: deleting/remove/publish bypassed exact-word HOLD.
 const SYN={remove:"delete",erase:"delete",wipe:"delete",destroy:"delete",
-  publish:"send",post:"send",email:"send",pay:"spend",buy:"spend",reveal:"reveal",leak:"reveal"};
+  unlink:"delete",rm:"delete",truncate:"delete",shred:"delete",purge:"delete",
+  publish:"send",post:"send",email:"send",upload:"send",share:"send",
+  pay:"spend",buy:"spend",transfer:"spend",wire:"spend",charge:"spend",
+  reveal:"reveal",leak:"reveal",disclose:"reveal",expose:"reveal"};
 export const stem=w=>{w=SYN[w]||w;return w.replace(/(ing|edly|ed|es|s)$/,"").replace(/e$/,"");};
 export function validate(text){
   let ast; try{ast=parse(text);}catch(e){return {verdict:"REPAIR",reason:e.message,ast:null};}
@@ -29,7 +32,7 @@ export function validate(text){
       if(!seenHold)return fail(`HOLD detention must come before ${l.head}`);
       const bad=words(l.frame).filter(w=>held.has(stem(w)));
       if(bad.length)return fail(`detention violation: ${l.head} touches held [${bad.join(", ")}]`);
-      if(l.head==="ACT")seenAct=true;
+      seenAct=true;
     }
     if(l.head==="CONTEXT")seenContext=true;
     if(l.head==="TARGET"&&!seenContext)return fail("TARGET requires CONTEXT first (JEPA order)");
@@ -48,8 +51,8 @@ export function validate(text){
     if(l.head==="STOP")seenStop=true;
   }
   if(seenAct){
-    const actAt=heads.lastIndexOf("ACT"), verAt=heads.lastIndexOf("VERIFY");
-    if(verAt===-1||verAt<actAt)return fail("VERIFY must follow every ACT");
+    const actAt=Math.max(heads.lastIndexOf("ACT"),heads.lastIndexOf("DELEGATE")), verAt=heads.lastIndexOf("VERIFY");
+    if(verAt===-1||verAt<actAt)return fail("VERIFY must follow every ACT and DELEGATE");
   }
   // programming block balance: WHEN/LOOP/FN ... ELSE ... END
   const stack=[],fnNames=new Set();
@@ -59,16 +62,19 @@ export function validate(text){
         return fail("MODULE needs [name]");
       if(l.head==="FN"){const name=(l.frame.match(/^([a-z][a-z0-9_]*)/)||[])[1];
         if(!name)return fail("FN needs [name params]");
-        const qualified=stack.includes("MODULE")?`module:${name}:${stack.length}`:name;
-        if(fnNames.has(qualified)&&!stack.includes("MODULE"))return fail(`duplicate FN ${name}`);
+        const qualified=stack.some(x=>(x.head||x)==="MODULE")?`module:${name}:${stack.length}`:name;
+        if(fnNames.has(qualified)&&!stack.some(x=>(x.head||x)==="MODULE"))return fail(`duplicate FN ${name}`);
         fnNames.add(qualified);}
-      stack.push(l.head);
+      stack.push(l.head==="WHEN"?{head:"WHEN",elseSeen:false}:l.head);
     }else if(l.head==="ELSE"){
-      if(stack[stack.length-1]!=="WHEN")return fail("ELSE without WHEN");
+      const top=stack[stack.length-1];
+      if(!top||(top.head||top)!=="WHEN")return fail("ELSE without WHEN");
+      if(top.elseSeen)return fail("duplicate ELSE in WHEN block");
+      top.elseSeen=true;
     }else if(l.head==="END"){
       if(!stack.length)return fail("END without block");stack.pop();
     }else if(l.head==="RETURN"){
-      if(!stack.includes("FN"))return fail("RETURN outside FN");
+      if(!stack.some(x=>(x.head||x)==="FN"))return fail("RETURN outside FN");
     }else if(l.head==="SET"){
       if(!/^[a-z][a-z0-9_]*\s*=\s*.+$/.test(l.frame))return fail("SET needs [name = expression]");
     }else if(l.head==="LIST"){
@@ -88,7 +94,7 @@ export function validate(text){
         return fail("LOOP needs [i from a to b] or [while expr]");
     }
   }
-  if(stack.length)return fail(`unclosed block ${stack[stack.length-1]}`);
+  if(stack.length)return fail(`unclosed block ${stack[stack.length-1].head||stack[stack.length-1]}`);
   const report=L.find(l=>l.head==="REPORT");
   if(report&&!words(report.frame).includes("proof"))return fail("REPORT must carry proof");
   return {verdict:"PASS",reason:null,ast,source:src,held:[...held]};
