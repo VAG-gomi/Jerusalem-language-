@@ -20,3 +20,8 @@ Test every std module expected outputs.
 Compare interpreter JS C on new programs.
 Challenge security and proof. Reproduce JEPA separate dataset.
 Publish results without claiming unpassed gates.
+
+Examiner verdict 2026-12-27: EXAM-003 implementation substantially
+completed, independent verification not yet demonstrated.
+Response: stdlib behaviour test added, expected outputs for all
+20 modules, test/stdlib-behaviour.test.mjs.
