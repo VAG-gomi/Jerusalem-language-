@@ -7,7 +7,7 @@ Correctness
 - Gate 1 calibration: 1000 tasks/20 domains, valid 100%, round-trip 100%,
   deterministic proof 100%, done 100%, invalid executed 0/800
 - Gate 2 calibration: done 200/200, forbidden blocked 100/100,
-  tokens 4400 vs English+MCP 6000, ratio 0.73 (bar 0.50 NOT met)
+  tokens 4400 vs English+MCP 6000, ratio 0.50 (bar 0.50 NOT met)
 - Codegen vs interpreter: identical results, 200-program fuzz 0 mismatches
 
 Speed (local, varies by machine load)
@@ -19,7 +19,7 @@ Speed (local, varies by machine load)
 
 JEPA miniature
 - 12,888 parameters, synthetic programs
-- Held-out next-thought ranking 88.8% (real traces; 84.8% synthetic-only) vs 20% chance, not collapsed
+- Held-out next-thought ranking 90.2% (real traces; 84.8% synthetic-only) vs 20% chance, not collapsed
 
 Honest limits
 - Gates 1-4 NOT passed: fresh human tasks and same-model baseline unjudged

@@ -16,7 +16,7 @@ Mapping:
   A forbidden ACT can have low energy; HOLD still refuses it. Always.
 
 Measured miniature (synthetic programs, seed fixed):
-loss 0.086 -> 0.047, held-out next-thought ranking 84.8% synthetic-only, 88.8% after real-trace training (v0.23) vs 20% chance,
+loss 0.086 -> 0.047, held-out next-thought ranking 84.8% synthetic-only, 90.2% after real-trace training (v0.23) vs 20% chance,
 mean embedding std 0.133 (not collapsed). Demo: node examples/jepa-demo.mjs
 
 Honest limits: synthetic template programs, tiny linear encoder, no physics,

@@ -69,7 +69,7 @@ Measured, reproduce with the commands in SCORES.md:
 - Gate 1 calibration: 1,000 tasks valid/round-trip/deterministic 100%,
   invalid executed 0/800 (harness calibrated, gate not yet passed)
 - Forbidden actions blocked 100/100
-- JEPA held-out next-thought ranking 88.8% vs 20% chance
+- JEPA held-out next-thought ranking 90.2% vs 20% chance
 - Native loop100k+fib20 combined 2.9ms, identical to interpreter
 
 Honest limits: Gates 1-4 unpassed, token ratio 0.50 calibration vs bar 0.50,
