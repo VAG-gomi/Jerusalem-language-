@@ -96,7 +96,7 @@ export function validate(text){
   }
   if(stack.length)return fail(`unclosed block ${stack[stack.length-1].head||stack[stack.length-1]}`);
   const report=L.find(l=>l.head==="REPORT");
-  if(report&&!words(report.frame).includes("proof"))return fail("REPORT must carry proof");
+  if(report&&!(words(report.frame).includes("proof")&&words(report.frame).includes("ledger")&&!words(report.frame).includes("no")))return fail("REPORT must carry [ledger, proof]");
   return {verdict:"PASS",reason:null,ast,source:src,held:[...held]};
 }
 export function gate(text){const v=validate(text);if(v.verdict!=="PASS")throw new Error("gate blocked: "+v.reason);return v.ast;}

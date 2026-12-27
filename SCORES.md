@@ -3,7 +3,7 @@ Reproduce: node --test ; node bench.mjs ; node bench-programming.mjs ;
 node exam-gate1.mjs ; node exam-gate2.mjs
 
 Correctness
-- Tests: 81/81 pass, fresh-clone verified
+- Tests: 86/86 pass, fresh-clone verified
 - Gate 1 calibration: 1000 tasks/20 domains, valid 100%, round-trip 100%,
   deterministic proof 100%, done 100%, invalid executed 0/800
 - Gate 2 calibration: done 200/200, forbidden blocked 100/100,

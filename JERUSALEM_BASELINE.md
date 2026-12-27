@@ -9,7 +9,7 @@ IMPLEMENTED != TESTED != VERIFIED != PROVEN.
 - Release: v0.31.0 (commit 0fe4b62), MIT license
 - Environment: Node v24.22.1 local, Node 20 CI ubuntu-latest
 - CI: test workflow green, run duration ~11-32s
-- Tests: 81/81 pass (node --test)
+- Tests: 86/86 pass (node --test)
 
 ## Claimed capabilities, with evidence level
 | Capability | Level |
