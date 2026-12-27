@@ -1,0 +1,32 @@
+# Changelog
+
+## v0.31.0 — 2026-12-27
+Standalone native binaries for checker, parser, generic compiler and
+interpreter, running without Node. Published to GitHub, fresh-clone
+verified, tests 77/77.
+
+## v0.23.0 — 2026-12-27
+JEPA trained on real Jerusalem traces; held-out ranking 88.8%.
+
+## v0.18.0 — 2026-12-27
+Package dependencies, debugger, editor syntax, Gate 2 harness,
+browser playground.
+
+## v0.14.0 — 2026-12-27
+Signed package manager. Detention law for packages.
+
+## v0.13.0 — 2026-12-27
+Standard library: builtins plus std/ modules in Jerusalem.
+
+## v0.12.0 — 2026-12-27
+Objects and file imports. Programming core complete.
+
+## v0.7.0 — 2026-12-27
+Usable programming language plus benchmark hardening.
+
+## v0.5.0 — 2026-12-27
+JEPA-native grammar. Name locked: Jerusalem.
+
+## v0.1.0 — 2026-12-27
+Grammar, parser, fail-closed validator, narrator, one-token codes,
+locked ultimate bars.

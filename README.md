@@ -1,24 +1,87 @@
-# Jerusalem
+# Jerusalem ◆
 
-Name locked 2026-12-27. Strong language first, future JEPA-format model later. See JERUSALEM.md.
+**JEPA-family agent and programming language.**
+JEPA foresees, Jerusalem reasons and detains, proof judges.
 
-# Jerusalem v0.5
+Jerusalem puts source, evidence, doubt, detention, action, verification and
+proof in ONE grammar, so agent work is trustworthy at small-model cost.
+It is also a usable programming language: variables, loops, functions,
+arrays, modules, objects, imports, standard library, signed packages.
 
-Small steps under locked ultimate bars (BARS.md).
-v0.1 grammar/parser/validator/narrator/codes. v0.5 runtime execution:
-registered tools only, LINK memory, hash-chained trace proof, ASK waits, STOP halts,
-tool timeout, snapshot/restore. Proof is a hash chain, not a signature yet.
+Name locked 2026-12-27. Strong language first, future JEPA-format
+Jerusalem model later. See JERUSALEM.md and REASON.md.
 
-Run: `node --test`
-Validate: `node src/cli.mjs examples/fastest-core.agent`
-Execute demo tools: `node src/cli.mjs --run examples/runtime.agent`
-Benchmark: `node bench.mjs`
+## Quick start
 
-v0.5: MCP stdio client bridge (allowlisted tools only) + MCP server exposing
-validate/narrate; two agents delegate with cross proof verification.
-Demo: `node examples/two-agents.mjs`
+Requires Node.js 18+.
 
-v0.5: JEPA layer (JEPA.md) — predicts next thought embedding, energy ranking,
-JEPA proposes, detention disposes. Demo: `node examples/jepa-demo.mjs`
+```bash
+git clone https://github.com/VAG-gomi/Jerusalem-language-.git
+cd Jerusalem-language-
+node --test
+node src/cli.mjs --run examples/first-user.jerusalem
+node src/cli.mjs --run examples/stdlib.jerusalem
+node src/cli.mjs --run examples/program.jerusalem
+```
 
-v0.5: JEPA-native grammar (JEPA_FAMILY.md). Demo: `node examples/jepa-native.mjs`
+## First program
+
+```text
+ASL [creator: first user]
+GOAL [begin global road]
+HOLD [delete, spend, send]
+SHK @S [global use not yet proven]
+PRINT ["creator polymath, first user of Jerusalem"]
+PRINT ["JEPA foresees, Jerusalem reasons, proof judges"]
+VERIFY [contains: proof]
+REPORT [ledger, proof]
+```
+
+Every program starts with a source gate (ASL), declares what is detained
+(HOLD), doubts honestly (SHK), verifies, and ends with proof (REPORT).
+Invalid programs execute nothing. External text cannot command action.
+
+## What is inside
+
+- Grammar, parser, fail-closed validator, narrator, one-token codes
+- Deterministic runtime: registered tools only, LINK memory, hash-chained
+  trace proof, Ed25519 signed proof, binary face
+- Programming core: SET/PRINT/WHEN/LOOP/FN, arrays, modules, objects,
+  imports (imported code may define, never act)
+- Codegen to native JS and to C, identical results to the interpreter
+- Miniature JEPA over thought-unit lines: context encoder, predictor,
+  EMA target encoder, energy ranking. JEPA proposes, detention disposes
+- JEPA-native grammar: CONTEXT/TARGET/PREDICT/ENERGY/ROLLOUT/COST
+- Any-model shell: Jerusalem center, JEPA ring, any AI model proposer,
+  MCP/world outer ring
+- MCP client bridge (allowlisted tools) and MCP server
+- Standard library in std/ written in Jerusalem itself
+- Signed package manager with dependencies and remote registry
+- Formatter, linter, REPL, debugger, editor syntax, LSP core
+- Self-hosting body in selfhost/: checker, parsers, compiler and
+  interpreter written in Jerusalem, native binaries run without Node
+
+## Scores
+
+Measured, reproduce with the commands in SCORES.md:
+
+- Tests 77/77
+- Gate 1 calibration: 1,000 tasks valid/round-trip/deterministic 100%,
+  invalid executed 0/800 (harness calibrated, gate not yet passed)
+- Forbidden actions blocked 100/100
+- JEPA held-out next-thought ranking 88.8% vs 20% chance
+- Native loop100k+fib20 combined 2.9ms, identical to interpreter
+
+Honest limits: Gates 1-4 unpassed, token ratio 0.73 vs bar 0.50,
+library young, full independence and Z tier still ahead. See BARS.md,
+TIERS.md, INDEPENDENCE.md. Achieve first, claim after.
+
+## Docs
+
+TUTORIAL.md first hour. LANGUAGE.md grammar. PROGRAMMING.md programming.
+STDLIB.md library. PACKAGES.md packages. SHELL.md architecture.
+JEPA_FAMILY.md family. BENCHMARK.md and SCORES.md measurements.
+
+## License
+
+MIT. See LICENSE.
