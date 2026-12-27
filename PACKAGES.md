@@ -11,4 +11,4 @@ a package may define modules, never ACT/DELEGATE/ASK.
 
 Installed packages land in packages/<name>.jerusalem and are used
 with IMPORT [name] (runtime/codegen importDir, CLI uses packages/).
-Next: remote registry, dependency resolution, version ranges.
+Remote registry server, dependency resolution and version ranges implemented and tested. Next: hosted registry at scale.

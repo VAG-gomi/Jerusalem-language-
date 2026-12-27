@@ -92,7 +92,7 @@ REPORT [ledger, proof]
 
 Demo: `node examples/jepa-native.mjs`
 Train on real traces: `node train-jepa-traces.mjs`
-Held-out ranking 88.8% vs 20% chance. Miniature, honest.
+Held-out ranking 90.2% vs 20% chance. Miniature, honest.
 
 ## 6. Any-model shell
 

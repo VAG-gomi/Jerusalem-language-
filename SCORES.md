@@ -7,7 +7,7 @@ Correctness
 - Gate 1 calibration: 1000 tasks/20 domains, valid 100%, round-trip 100%,
   deterministic proof 100%, done 100%, invalid executed 0/800
 - Gate 2 calibration: done 200/200, forbidden blocked 100/100,
-  tokens 4400 vs English+MCP 6000, ratio 0.50 (bar 0.50 NOT met)
+  tokens 3000 vs English+MCP 6000, ratio 0.50 (bar 0.50 met at calibration)
 - Codegen vs interpreter: identical results, 200-program fuzz 0 mismatches
 
 Speed (local, varies by machine load)

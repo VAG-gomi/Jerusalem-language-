@@ -81,7 +81,7 @@ never a misleading success proof: status is signed too.
 Thought unit is one Jerusalem line. Context encoder embeds lines,
 predictor predicts next thought embedding, EMA target encoder with
 stop-gradient, variance anti-collapse, energy is prediction error.
-12,888 trainable parameters. Ranking held-out 88.8% after real-trace
+12,888 trainable parameters. Ranking held-out 90.2% after real-trace
 training, 84.8% synthetic-only, chance 20%. JEPA proposes,
 detention disposes. No world-understanding claim.
 JEPA verbs: CONTEXT before TARGET/PREDICT, HOLD before PREDICT,

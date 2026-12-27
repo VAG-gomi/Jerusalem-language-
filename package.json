@@ -44,5 +44,8 @@
     "jepa",
     "ai-agents",
     "deterministic"
-  ]
+  ],
+  "engines": {
+    "node": ">=18"
+  }
 }
