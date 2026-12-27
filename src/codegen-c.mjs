@@ -26,10 +26,14 @@ export function compileToC(text){
         break;
       case "WHEN":arr.push(`if(${expr(l.frame)}){`);break;
       case "ELSE":arr.push("}else{");break;
-      case "LOOP":{const m=l.frame.match(/^([a-z][a-z0-9_]*) from (.+) to (.+)$/);
-        if(!m)throw new Error("C codegen: while loops not covered");
+      case "LOOP":{const w=l.frame.match(/^while (.+)$/);
+        if(w){arr.push(`while(${expr(w[1])}){`);break;}
+        const m=l.frame.match(/^([a-z][a-z0-9_]*) from (.+) to (.+)$/);
+        if(!m)throw new Error("C codegen: bad LOOP");
         arr.push(`for(long long ${m[1]}=${expr(m[2])};${m[1]}<=${expr(m[3])};${m[1]}++){`);
         break;}
+      case "SETAT":{const m=l.frame.match(/^([a-z][a-z0-9_]*),\s*(.+),\s*(.+)$/);
+        arr.push(`${m[1]}[${expr(m[2])}] = ${expr(m[3])};`);break;}
       case "VERIFY":arr.push(`if(!(${expr(l.frame)}))return 1;`);break;
       case "RETURN":arr.push(`return ${expr(l.frame)};`);break;
       case "END":arr.push("}");break;
