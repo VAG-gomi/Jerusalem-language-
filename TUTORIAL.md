@@ -39,3 +39,6 @@ programming core to native JS, identical to the interpreter.
 
 Honest status: core complete, big global language in growth.
 Goal and road: BIG_LANGUAGE_GOAL.md. Gates: BARS.md.
+
+## Ecosystem
+Types checkTypes, async classified tools, std web/db/ui/ml, browser/index.mjs. See FFI.md bound.

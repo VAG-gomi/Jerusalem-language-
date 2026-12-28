@@ -105,3 +105,7 @@
 - words.jerusalem
 - work2.jerusalem
 - year.jerusalem
+- web.jerusalem
+- db.jerusalem
+- ui.jerusalem
+- ml.jerusalem
