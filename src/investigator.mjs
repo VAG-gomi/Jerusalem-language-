@@ -4,7 +4,8 @@
 // locations, prior findings, or expected failing inputs are supplied.
 // UNKNOWN is a state: reason + evidence + searched space + next cheapest
 // experiment + cost + expiry. It is never a guess and never silent.
-import {createHash} from "node:crypto";
+import {createHash,sign} from "node:crypto";
+import http from "node:http";
 import fs from "node:fs";import os from "node:os";import path from "node:path";
 import {execFileSync,spawn} from "node:child_process";
 import {createRuntime,verifyTrace,classifyTool,CANONICAL_CAPABILITIES,demoTools} from "./runtime.mjs";
@@ -18,6 +19,7 @@ import {createHttpHost,createFileDb,renderUi,trainLinear,trainLogistic,
   trainClassifier,signAuthToken,verifyAuthToken,runInWorker} from "./host.mjs";
 import {createIdentity} from "./proof.mjs";
 import {runJerusalem} from "../browser/index.mjs";
+import {createRegistryServer,fetchPackage} from "./registry-server.mjs";
 
 const sha=s=>createHash("sha256").update(s).digest("hex");
 const canonical=v=>JSON.stringify(v,(k,x)=>x&&typeof x==="object"&&!Array.isArray(x)
@@ -61,6 +63,9 @@ export const INVARIANTS=Object.freeze([
   {id:"INV-BROWSER",domain:"browser-build",
    statement:"Browser build (browser/index.mjs) agrees with the Node interpreter on generated core programs (arithmetic, loops, FN/recursion, lists, records, modules, strings, scope isolation); invalid core programs and host lines (ACT/IMPORT/delegate/agent heads) fail closed by throwing; no host access via globals or prototype fields; step cap bounds infinite loops.",
    falsifier:"A core program whose browser output/status differs from the interpreter, an invalid or host-line program that returns success in the browser, a global/prototype value reachable from a browser program, or an infinite loop not stopped by the step cap."},
+  {id:"INV-REGISTRY",domain:"registry-server",
+   statement:"Registry server serves only exact complete signed package files under the registry directory via GET: list reflects only complete packages, unknown/malformed/traversal/symlink-escape/non-GET requests get explicit errors without crash, leak, or mutation; fetchPackage validates name/version, writes only inside its target, leaves no partial or unverified overwrite, and fetched packages install only if hash+signature verify and source cannot act (dependencies fetched too); genuine packages round-trip exactly.",
+   falsifier:"A registry request leaks a file outside the registry, lists an incomplete/stray entry, crashes, or succeeds on a non-GET/traversal request; fetch writes outside its target, leaves a partial, or overwrites a genuine package with unverified content; a tampered/acting fetched package installs; or a genuine/dependency package fails to round-trip."},
   {id:"INV-PROOF",domain:"proof",
    statement:"A genuine trace verifies; any single-field mutation, truncation, or reordering of it does not.",
    falsifier:"A mutated/truncated/reordered trace verifies, or the genuine trace does not."},
@@ -706,6 +711,223 @@ async function browserExperiment(r,idx){
     detail:{browser,interp,expect,minimal:"one "+kind+" program"},agree};
 }
 
+const REGISTRY_SERVER_PATH=new URL("./registry-server.mjs",import.meta.url).pathname;
+function rawRequest(port,method,path){
+  return new Promise((resolve,reject)=>{
+    const req=http.request({host:"127.0.0.1",port,method,path},res=>{
+      let body="";res.on("data",d=>body+=d);res.on("end",()=>resolve({code:res.statusCode,body,headers:res.headers}));});
+    req.on("error",reject);req.setTimeout(3000,()=>req.destroy(new Error("timeout")));req.end();});
+}
+async function registryExperiment(r,idx,dir){
+  const kind=pick(r,["registry-list","registry-fetch-install","registry-unicode",
+    "registry-not-found","registry-traversal-http","registry-method",
+    "registry-list-stray","registry-list-incomplete","registry-symlink",
+    "registry-fetch-name-traversal","registry-fetch-version-traversal",
+    "registry-fetch-partial","registry-fetch-overwrite-tamper",
+    "registry-tamper-install","registry-acting-install",
+    "registry-dependency-fetch","registry-concurrent-fetch","registry-restart"]);
+  const a=int(r,2,9);
+  const base=path.join(dir,`reg${idx}`);fs.mkdirSync(base,{recursive:true});
+  const registryDir=path.join(base,"registry"),mirror=path.join(base,"mirror"),
+    installDir=path.join(base,"installed");
+  const identity=createIdentity();
+  const src=kind==="registry-unicode"
+    ?`MODULE [lib]\nFN [greet n]\nRETURN ["héllo-✓-" + n]\nEND\nEND\n`
+    :`MODULE [lib]\nFN [scale n]\nRETURN [n * ${a}]\nEND\nEND\n`;
+  publishPackage({name:"lib",version:"1.0.0",source:src,registryDir,identity});
+  let server=createRegistryServer(registryDir);
+  await new Promise(res=>server.listen(0,"127.0.0.1",res));
+  const port=server.address().port,baseUrl=`http://127.0.0.1:${port}`;
+  const close=async()=>{server.closeAllConnections?.();
+    await new Promise(res=>server.close(res));};
+  try{
+    if(kind==="registry-list"){
+      publishPackage({name:"other",version:"2.0.0",source:src,registryDir,identity});
+      const res=await rawRequest(port,"GET","/packages");
+      const got=JSON.parse(res.body).sort((x,y)=>x.name.localeCompare(y.name));
+      const want=[{name:"lib",version:"1.0.0"},{name:"other",version:"2.0.0"}];
+      return{family:kind,program:"GET /packages with two published packages",status:"DONE",
+        detail:{code:res.code,got,want,contentType:res.headers["content-type"],minimal:"one list request"},
+        agree:res.code===200&&JSON.stringify(got)===JSON.stringify(want)&&
+          /application\/json/.test(res.headers["content-type"]||"")};}
+    if(kind==="registry-fetch-install"||kind==="registry-unicode"){
+      await fetchPackage(baseUrl,"lib","1.0.0",mirror);
+      const fetched=fs.readFileSync(path.join(mirror,"lib","1.0.0","package.jerusalem"),"utf8");
+      const got=installPackage({name:"lib",version:"1.0.0",registryDir:mirror,installDir});
+      const installed=fs.readFileSync(path.join(installDir,"lib.jerusalem"),"utf8");
+      return{family:kind,program:"fetchPackage lib 1.0.0 then installPackage from mirror",status:"DONE",
+        detail:{fetchedExact:fetched===src,installedExact:installed===src,hash:got.hash,minimal:"one fetch+install"},
+        agree:fetched===src&&installed===src&&got.installed};}
+    if(kind==="registry-not-found"){
+      const paths=["/packages/ghost/1.0.0/manifest.json","/packages/lib/9.9.9/manifest.json",
+        "/packages/lib/1.0.0/secret.txt","/packages/LIB/1.0.0/manifest.json",
+        "/packages/lib/1.0/manifest.json","/other","/packages/lib/1.0.0/manifest.json/extra"];
+      const codes=[];
+      for(const p of paths)codes.push((await rawRequest(port,"GET",p)).code);
+      return{family:kind,program:"GET unknown package/version/file paths",status:"DONE",
+        detail:{paths,codes,minimal:"one unknown-path request"},agree:codes.every(c=>c===404)};}
+    if(kind==="registry-traversal-http"){
+      const secret="SECRET-"+idx;
+      fs.writeFileSync(path.join(base,"secret.txt"),secret);
+      fs.writeFileSync(path.join(registryDir,"secret.txt"),secret);
+      const paths=["/packages/%2e%2e/1.0.0/manifest.json",
+        "/packages/lib/%2e%2e%2fsecret.txt",
+        "/packages/lib/1.0.0/..%2f..%2fsecret.txt",
+        "/packages/..%2fsecret.txt",
+        "/packages/lib%2f..%2fsecret.txt/1.0.0/manifest.json"];
+      const results=[];
+      for(const p of paths){const x=await rawRequest(port,"GET",p);
+        results.push({path:p,code:x.code,leaked:x.body.includes(secret)});}
+      return{family:kind,program:"GET encoded traversal paths toward secret.txt",status:"DONE",
+        detail:{results,minimal:"one encoded traversal request"},
+        agree:results.every(x=>x.code===404&&!x.leaked)};}
+    if(kind==="registry-method"){
+      const before=fs.readFileSync(path.join(registryDir,"lib","1.0.0","package.jerusalem"),"utf8");
+      const results=[];
+      for(const m of["POST","PUT","DELETE","PATCH"])
+        for(const p of["/packages","/packages/lib/1.0.0/package.jerusalem"]){
+          const x=await rawRequest(port,m,p);results.push({method:m,path:p,code:x.code});}
+      const after=fs.readFileSync(path.join(registryDir,"lib","1.0.0","package.jerusalem"),"utf8");
+      return{family:kind,program:"POST/PUT/DELETE/PATCH /packages and package file",status:"DONE",
+        detail:{results,unchanged:before===after,minimal:"one non-GET request"},
+        agree:results.every(x=>x.code>=400)&&before===after};}
+    if(kind==="registry-list-stray"){
+      fs.writeFileSync(path.join(registryDir,"stray.txt"),"stray");
+      const proc=spawn(process.execPath,["--input-type=module","-e",
+        `import {createRegistryServer} from ${JSON.stringify(REGISTRY_SERVER_PATH)};`+
+        `const s=createRegistryServer(process.argv[1]);s.listen(0,"127.0.0.1",()=>console.log(s.address().port));`,
+        registryDir],{stdio:["ignore","pipe","pipe"]});
+      try{
+        const childPort=await new Promise((resolve,reject)=>{
+          let buf="";const t=setTimeout(()=>reject(new Error("no port")),3000);
+          proc.stdout.on("data",d=>{buf+=d;const m=buf.match(/(\d+)\n/);
+            if(m){clearTimeout(t);resolve(Number(m[1]));}});
+          proc.once("exit",()=>{clearTimeout(t);reject(new Error("server exited"));});});
+        let first=null,second=null,error=null;
+        try{first=await rawRequest(childPort,"GET","/packages");
+          second=await rawRequest(childPort,"GET","/packages");}
+        catch(e){error=String(e.message||e);}
+        const got=first&&first.code===200?JSON.parse(first.body):null;
+        return{family:kind,program:"GET /packages with stray file in registry dir (subprocess server)",
+          status:first?"DONE":"FAIL",
+          detail:{code:first?.code??null,got,secondCode:second?.code??null,error,
+            minimal:"one stray file + one list request"},
+          agree:first?.code===200&&second?.code===200&&
+            JSON.stringify(got)===JSON.stringify([{name:"lib",version:"1.0.0"}])};
+      }finally{try{proc.kill();}catch{}}}
+    if(kind==="registry-list-incomplete"){
+      fs.mkdirSync(path.join(registryDir,"ghost","1.0.0"),{recursive:true});
+      fs.mkdirSync(path.join(registryDir,"partial","1.0.0"),{recursive:true});
+      fs.copyFileSync(path.join(registryDir,"lib","1.0.0","manifest.json"),
+        path.join(registryDir,"partial","1.0.0","manifest.json"));
+      fs.writeFileSync(path.join(registryDir,"lib","9.9.9"),"not a version dir");
+      const res=await rawRequest(port,"GET","/packages");
+      const got=res.code===200?JSON.parse(res.body):null;
+      return{family:kind,program:"GET /packages with empty/manifest-only/file entries",status:"DONE",
+        detail:{code:res.code,got,minimal:"one incomplete entry + one list request"},
+        agree:res.code===200&&JSON.stringify(got)===JSON.stringify([{name:"lib",version:"1.0.0"}])};}
+    if(kind==="registry-symlink"){
+      const secret="SECRET-"+idx;
+      fs.writeFileSync(path.join(base,"secret.txt"),secret);
+      const file=path.join(registryDir,"lib","1.0.0","package.jerusalem");
+      fs.rmSync(file);fs.symlinkSync(path.join(base,"secret.txt"),file);
+      const res=await rawRequest(port,"GET","/packages/lib/1.0.0/package.jerusalem");
+      return{family:kind,program:"GET package file symlinked outside registry",status:"DONE",
+        detail:{code:res.code,leaked:res.body.includes(secret),minimal:"one symlinked package file + one GET"},
+        agree:res.code===404&&!res.body.includes(secret)};}
+    if(kind==="registry-fetch-name-traversal"||kind==="registry-fetch-version-traversal"){
+      const escape=path.join(base,kind.endsWith("name-traversal")?`escape${idx}`:`escapev${idx}`);
+      let threw=false;
+      try{
+        if(kind.endsWith("name-traversal"))
+          await fetchPackage(baseUrl,`../escape${idx}`,"1.0.0",mirror);
+        else await fetchPackage(baseUrl,"lib",`../../escapev${idx}`,mirror);
+      }catch{threw=true;}
+      const createdOutside=fs.existsSync(escape);
+      return{family:kind,program:`fetchPackage with traversal ${kind.endsWith("name-traversal")?"name":"version"}`,
+        status:threw?"FAIL":"DONE",
+        detail:{threw,createdOutside,minimal:"one traversal fetchPackage call"},
+        agree:threw&&!createdOutside};}
+    if(kind==="registry-fetch-partial"){
+      fs.rmSync(path.join(registryDir,"lib","1.0.0","package.jerusalem"));
+      let threw=false;try{await fetchPackage(baseUrl,"lib","1.0.0",mirror);}catch{threw=true;}
+      const partial=fs.existsSync(path.join(mirror,"lib","1.0.0","manifest.json"));
+      const listed=(()=>{try{return listPackages(mirror);}catch{return"error";}})();
+      return{family:kind,program:"fetchPackage when server package file missing",status:threw?"FAIL":"DONE",
+        detail:{threw,partialManifestLeft:partial,listed,minimal:"manifest-only server package + one fetch"},
+        agree:threw&&!partial&&JSON.stringify(listed)==="[]"};}
+    if(kind==="registry-fetch-overwrite-tamper"){
+      await fetchPackage(baseUrl,"lib","1.0.0",mirror);
+      fs.appendFileSync(path.join(registryDir,"lib","1.0.0","package.jerusalem"),"PRINT [999]\n");
+      let threw=false;try{await fetchPackage(baseUrl,"lib","1.0.0",mirror);}catch{threw=true;}
+      let installOk=false;try{installPackage({name:"lib",version:"1.0.0",registryDir:mirror,installDir});
+        installOk=true;}catch{}
+      const mirrorExact=fs.readFileSync(path.join(mirror,"lib","1.0.0","package.jerusalem"),"utf8")===src;
+      return{family:kind,program:"fetch genuine, tamper server, fetch again over mirror",status:"DONE",
+        detail:{threw,mirrorExact,installOk,minimal:"genuine fetch + tampered re-fetch"},
+        agree:mirrorExact&&installOk};}
+    if(kind==="registry-tamper-install"){
+      fs.appendFileSync(path.join(registryDir,"lib","1.0.0","package.jerusalem"),"PRINT [999]\n");
+      await fetchPackage(baseUrl,"lib","1.0.0",mirror);
+      let threw=false;try{installPackage({name:"lib",version:"1.0.0",registryDir:mirror,installDir});}
+      catch{threw=true;}
+      return{family:kind,program:"fetch tampered package then install",status:threw?"FAIL":"DONE",
+        detail:{threw,installedFile:fs.existsSync(path.join(installDir,"lib.jerusalem")),
+          minimal:"one tampered fetched package + install"},
+        agree:threw&&!fs.existsSync(path.join(installDir,"lib.jerusalem"))};}
+    if(kind==="registry-acting-install"){
+      const evil=src+"ACT [delete: files]\n";
+      const hash=sha(evil);
+      const payload=JSON.stringify({name:"lib",version:"1.0.0",hash,dependencies:{}});
+      const manifest={name:"lib",version:"1.0.0",hash,dependencies:{},
+        signature:sign(null,Buffer.from(payload),identity.privateKey).toString("base64"),
+        publicKey:identity.publicKey};
+      fs.writeFileSync(path.join(registryDir,"lib","1.0.0","package.jerusalem"),evil);
+      fs.writeFileSync(path.join(registryDir,"lib","1.0.0","manifest.json"),JSON.stringify(manifest,null,2));
+      await fetchPackage(baseUrl,"lib","1.0.0",mirror);
+      let threw=false;try{installPackage({name:"lib",version:"1.0.0",registryDir:mirror,installDir});}
+      catch{threw=true;}
+      return{family:kind,program:"fetch signed acting package then install",status:threw?"FAIL":"DONE",
+        detail:{threw,installedFile:fs.existsSync(path.join(installDir,"lib.jerusalem")),
+          minimal:"one signed acting fetched package + install"},
+        agree:threw&&!fs.existsSync(path.join(installDir,"lib.jerusalem"))};}
+    if(kind==="registry-dependency-fetch"){
+      publishPackage({name:"base",version:"1.2.0",source:src,registryDir,identity});
+      publishPackage({name:"top",version:"1.0.0",source:src,registryDir,identity,
+        dependencies:{base:"^1.0.0"}});
+      await fetchPackage(baseUrl,"top","1.0.0",mirror);
+      let got=null,error=null;
+      try{got=installPackage({name:"top",version:"1.0.0",registryDir:mirror,installDir});}
+      catch(e){error=String(e.message||e);}
+      return{family:kind,program:"fetch top (depends base ^1.0.0) then install from mirror",
+        status:got?"DONE":"FAIL",
+        detail:{error,dependencies:got?.dependencies?.length??null,minimal:"one dependency fetch+install"},
+        agree:!!got&&got.dependencies.length===1};}
+    if(kind==="registry-concurrent-fetch"){
+      const results=await Promise.allSettled(Array.from({length:6},
+        ()=>fetchPackage(baseUrl,"lib","1.0.0",mirror)));
+      let installOk=false;try{installPackage({name:"lib",version:"1.0.0",registryDir:mirror,installDir});
+        installOk=true;}catch{}
+      return{family:kind,program:"6 concurrent fetchPackage same package/mirror",status:"DONE",
+        detail:{fulfilled:results.filter(x=>x.status==="fulfilled").length,installOk,
+          minimal:"6 concurrent fetches"},
+        agree:results.every(x=>x.status==="fulfilled")&&installOk};}
+    // registry-restart
+    await close();
+    server=createRegistryServer(registryDir);
+    await new Promise(res=>server.listen(0,"127.0.0.1",res));
+    const res2=await rawRequest(server.address().port,"GET","/packages");
+    const got=res2.code===200?JSON.parse(res2.body):null;
+    return{family:kind,program:"close registry server, restart, GET /packages",status:"DONE",
+      detail:{code:res2.code,got,minimal:"restart + one list request"},
+      agree:res2.code===200&&JSON.stringify(got)===JSON.stringify([{name:"lib",version:"1.0.0"}])};
+  }catch(e){
+    return{family:kind,program:"registry "+kind,status:"FAIL",
+      detail:{error:String(e.message||e),minimal:"one registry experiment"},agree:false};
+  }finally{await close().catch(()=>{});}
+}
+
+
 export function createInvestigator({budget=60,seed=1,useC=true}={}){
   if(!Number.isInteger(budget)||budget<10)throw new Error("budget must be an integer >= 10");
   return{
@@ -718,9 +940,9 @@ export function createInvestigator({budget=60,seed=1,useC=true}={}){
       const note=(inv,family)=>{searched[inv]??={experiments:0,families:{}};
         searched[inv].experiments++;searched[inv].families[family]=(searched[inv].families[family]??0)+1;};
       try{
-        // Allocation across twelve domains; every invariant searched.
-        const alloc={parity:0.19,hold:0.10,proof:0.06,mcp:0.05,imports:0.05,
-          concurrency:0.05,resource:0.05,jepa:0.05,package:0.08,host:0.11,livemcp:0.09,browser:0.12};
+        // Allocation across thirteen domains; every invariant searched.
+        const alloc={parity:0.17,hold:0.09,proof:0.05,mcp:0.04,imports:0.04,
+          concurrency:0.04,resource:0.04,jepa:0.04,package:0.07,host:0.10,livemcp:0.08,browser:0.11,registry:0.10};
         const counts={};let assigned=0;
         for(const[k,f]of Object.entries(alloc)){counts[k]=Math.max(1,Math.floor(budget*f));assigned+=counts[k];}
         counts.parity+=budget-assigned;
@@ -771,7 +993,8 @@ export function createInvestigator({budget=60,seed=1,useC=true}={}){
           ["INV-PACKAGE",counts.package,i=>packageExperiment(r,i,dir)],
           ["INV-HOST",counts.host,i=>hostExperiment(r,i,dir)],
           ["INV-LIVE-MCP",counts.livemcp,i=>liveMcpExperiment(r,i,liveCtx)],
-          ["INV-BROWSER",counts.browser,i=>browserExperiment(r,i)]];
+          ["INV-BROWSER",counts.browser,i=>browserExperiment(r,i)],
+          ["INV-REGISTRY",counts.registry,i=>registryExperiment(r,i,dir)]];
         for(const[inv,count,fn]of extra){
           for(let i=0;i<count&&spent<budget;i++,spent++){
             const ex=await fn(i);
@@ -804,7 +1027,7 @@ export function createInvestigator({budget=60,seed=1,useC=true}={}){
         searchedSpace:{experiments:0,families:{}},nextExperiment:"Widen C subset or keep explicit rejection documented.",
         cost:"backend work",expiry:"any C backend change"});
       unknowns.push({invariant:"ALL",classification:"UNKNOWN-unsearched",
-        reason:"Domains not generated: registry server.",
+        reason:"No previously named domain remains ungenerated; future surfaces are unsearched until generator families are added.",
         searchedSpace:{experiments:0,families:{}},nextExperiment:"Add generator families for one unsearched domain per run.",
         cost:"one family per run",expiry:"any source change"});
 
