@@ -1,4 +1,4 @@
-# Jerusalem native runtime + compiler — v0.51.0
+# Jerusalem native runtime + compiler — v0.51.1
 
 Own executable, no Node. `native/jerusalem.c` is a C interpreter
 for Jerusalem mirroring the JS reference runtime

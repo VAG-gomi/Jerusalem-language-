@@ -1,4 +1,4 @@
-# Start here — Jerusalem v0.51.0
+# Start here — Jerusalem v0.51.1
 1. README.md — what it is, quick start, honest scores
 2. FIRST_USER.md — 10-minute first try (npm paths)
 3. NATIVE.md — own executable + Jerusalem-written native compiler, no Node; ECOSYSTEM.md — inside map + outside UNKNOWN; tutorials/ six runnable lessons; examples/cookbook/

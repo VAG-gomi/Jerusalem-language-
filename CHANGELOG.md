@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.51.1 — 2026-12-28
+Patch: two native version tests still asserted jerusalem-native
+0.50.0 after the v0.51.0 bump, failing CI (test workflow) and the
+tests shipped in npm 0.51.0. Assertions updated to the package
+version; no language/runtime behaviour change. Tests 348/348.
+
 ## v0.51.0 — 2026-12-28
 Eve-like Levels hunt fixes (post-v0.50).
 Levels Safety/Scale/Concurrency/Ecosystem bars all passed on clean
