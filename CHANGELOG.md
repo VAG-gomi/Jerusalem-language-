@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.39.0 — 2026-12-28
+
+EXAM-001/003 repairs: codegen parity, HOLD capability boundary, C safety subset, tests 121/121. Autonomy UNKNOWN.
+
+
 ## v0.38.0 — 2026-12-28
 
 Fast card-bars 10, tools CLI help/doctor, library 106 std + Eve-inspired samples, std import cache, deepened money/delivery/discount. Safe 9, library 8, tools 9, production 1 UNKNOWN, unique 9.
