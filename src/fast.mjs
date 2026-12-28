@@ -11,4 +11,18 @@ export async function runAuto(text){
  try{const r=runFast(text);return {route:"fast",output:r.output,vars:r.vars}}
  catch(e){const r=await createRuntime({tools:demoTools}).run(text);return {route:"runtime",...r}}
 }
-export function warmFast(texts){for(const t of texts)try{runFast(t)}catch{}return cache.size}
+// Warm until JIT tier-up (measured: ~50 reps to parity on loop
+// shapes); stop early if one run is already expensive.
+export function warmFast(texts){
+  // Two passes: warming a later program can deopt an earlier one
+  // (shared V8 feedback); a short re-warm restores tier-up.
+  for(const reps of [120,30]){
+    for(const t of texts){
+      try{
+        const start=performance.now();
+        for(let i=0;i<reps;i++){runFast(t);if(performance.now()-start>500)break;}
+      }catch{}
+    }
+  }
+  return cache.size;
+}

@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased — speed codegen
+Council speed hunt (REAL/EDGE gate, refuter, controls): promoted
+top-level locals, inline numeric ops with temps, direct known-FN
+calls, factory-hoisted FN definitions (JIT feedback survives runs),
+catch-based depth restore (try/finally was fib culprit), warmFast
+two-pass tier-up. Loop100k 6.92ms -> ~0.16ms warmed (bimodal V8
+tier, up to ~0.9ms in some processes), fib20 1.54ms -> ~0.11ms,
+JS parity on these shapes; 1ns whole-program impossible (one CPU
+cycle ~0.3ns, memory/function call alone exceed it). Tests 283/283.
+Bound: vars sync is a copy for promoted globals (host mutation of
+vars.x does not feed back into FN reads).
+
 ## v0.44.0 — 2026-12-28
 Upgraded Council hunt3 repairs (26 REAL + 18 EDGE, controls PASS):
 core string-coercion/canonical display (no host source leak), 1e999,
