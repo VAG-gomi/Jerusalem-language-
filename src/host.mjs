@@ -17,7 +17,10 @@ export function signAuthToken(subject,secret,{ttlSeconds=3600,now=Date.now()}={}
 }
 export function verifyAuthToken(token,secret,{now=Date.now()}={}){
   try{
-    const [payload,sig]=String(token).split(".");if(!payload||!sig||!secret)return null;
+    const parts=String(token).split(".");
+    if(parts.length!==2||!secret)return null;
+    const [payload,sig]=parts;
+    if(!/^[A-Za-z0-9_-]+$/.test(payload)||!/^[A-Za-z0-9_-]+$/.test(sig))return null;
     const want=crypto.createHmac("sha256",secret).update(payload).digest();
     const got=Buffer.from(sig,"base64url");
     if(got.length!==want.length||!crypto.timingSafeEqual(got,want))return null;
@@ -124,7 +127,11 @@ export function renderUi(node){
   if(node==null)return "";
   if(typeof node!=="object")return esc(node);
   const tag=/^[a-z][a-z0-9-]*$/i.test(node.tag||"div")?node.tag||"div":"div";
-  const attrs=Object.entries(node.attrs||{}).map(([k,v])=>` ${esc(k)}="${esc(v)}"`).join("");
+  // Fail closed on attribute names: a name with spaces/quotes would inject
+  // new attributes (e.g. "x onload"), and on* handlers are code, not data.
+  const attrs=Object.entries(node.attrs||{})
+    .filter(([k])=>/^[a-zA-Z][a-zA-Z0-9_.:-]*$/.test(k)&&!/^on/i.test(k))
+    .map(([k,v])=>` ${k}="${esc(v)}"`).join("");
   const kids=(node.children||[]).map(renderUi).join("");
   return `<${tag}${attrs}>${node.text?esc(node.text):""}${kids}</${tag}>`;
 }
