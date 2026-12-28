@@ -95,3 +95,52 @@ test("physics: benchmarkPhysics table with honest bounds",async()=>{
   assert.equal(r.native.outputMatches,true);
   assert.match(r.bound,/not compute/);
 });
+
+test("physics 100ns: flat hit clone isolation, caller owns mutable copy",()=>{
+  const p=createSpeedPhysics();
+  p.precompute(LOOP);
+  const hit=p.run(LOOP);
+  assert.equal(hit.cache,"hit");
+  hit.output[0]=-1;hit.vars.s=-1;
+  const again=p.run(LOOP);
+  assert.deepEqual(again.output,[500500]);
+  assert.equal(again.vars.s,500500);
+});
+
+test("physics 100ns: nested hit still deep-clones, no poison",()=>{
+  const p=createSpeedPhysics();
+  const list=prog("LIST [xs = 1, 2, 3]\nPRINT [xs]");
+  p.precompute(list);
+  const hit=p.run(list);
+  hit.output[0].push(999);
+  if(hit.vars.xs)hit.vars.xs.push(999);
+  assert.deepEqual(p.run(list).output,runFast(list).output);
+});
+
+test("physics 100ns: clock eviction gives hit entry second chance",()=>{
+  const p=createSpeedPhysics({maxEntries:2});
+  const a=prog("PRINT [1]"),b=prog("PRINT [2]"),c=prog("PRINT [3]");
+  p.run(a);p.run(b);p.run(a); // a hit, b cold
+  p.run(c);                    // evicts b, not a
+  assert.equal(p.has(a),true);
+  assert.equal(p.has(b),false);
+  assert.equal(p.has(c),true);
+  const q=createSpeedPhysics({maxEntries:1});
+  q.run(a);q.run(a);q.run(b);  // just-stored b never self-evicts
+  assert.equal(q.has(b),true);
+  assert.equal(q.run(b).cache,"hit");
+});
+
+test("physics 100ns: alternating hits exact prediction counting",()=>{
+  const p=createSpeedPhysics();
+  const a=prog("PRINT [1]"),b=prog("PRINT [2]");
+  p.precompute(a);p.precompute(b);
+  for(let i=0;i<50;i++){p.run(a);p.run(b);}
+  const pred=p.predictNext(a);
+  assert.equal(pred.text,b);
+  assert.equal(pred.probability,1);
+  assert.equal(p.run(b).cache,"hit");
+  assert.equal(p.stats().predictionAccuracy,1);
+  p.clear();
+  assert.equal(p.run(a).cache,"miss"); // slot invalidated by clear
+});

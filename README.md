@@ -94,9 +94,11 @@ Measured, reproduce with the commands in SCORES.md:
 - JEPA held-out next-thought ranking 90.2% vs 20% chance
 - Native loop100k+fib20 combined 2.9ms, identical to interpreter
 - Speed physics (src/physics.mjs, opt-in): precompute/cache/predict+
-  prefetch/native-C compile path. Measured median: cache hit
-  ~545-768ns/op vs warm compute fib20 ~108us / loop100k ~166us
-  (~200x, lookup+clone not compute); native binary spawn ~2.4-2.6ms
+  prefetch/native-C compile path. Measured steady-state median
+  cache hit ~49-57ns/op repeated, ~73ns alternating (100ns
+  balance bar, clone isolation kept; lookup+clone not compute)
+  vs warm compute fib20 ~108us / loop100k ~166us; native binary
+  spawn ~2.4-2.6ms
   (process-start bound, compile ~82-111ms paid once). ACT/IMPORT
   programs are refused caching. Bound: 1ns whole-program is below
   one memory access on this hardware class; answer-ready-before-ask

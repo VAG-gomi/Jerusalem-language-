@@ -7,11 +7,18 @@ DELEGATE/ASK/IMPORT refused), Markov predictNext/prefetchNext
 (wrong guess only wastes a prefetch), compileNative Jerusalem->C
 ->cc -O3 -march=native (fallback recorded, trusted-host only,
 subset rejection explicit), benchmarkNs/benchmarkPhysics honest
-ns/op with sink. Measured median cache hit ~545-768ns/op vs warm
-fib20 ~108us / loop100k ~166us; native spawn ~2.4-2.6ms,
+ns/op with sink. 100ns balance: hit path culprits removed
+(re-validation, per-hit LRU Map churn -> clock eviction, WeakMap
+deep clone for flat results -> slice/spread with nested deep-clone
+fallback, Map lookup -> direct last-answer slots + pair-register
+prediction counting). Measured steady-state median cache hit
+loop100k ~57ns, fib20 ~49ns, alternating ~73ns (median of
+medians, 5 fresh processes, reps 50000/batches 11/warmup 10000)
+vs warm fib20 ~108us / loop100k ~166us; native spawn ~2.4-2.6ms,
 compile ~82-111ms once. Bound: cache-hit is lookup+clone, not
-compute; 1ns whole-program impossible on this hardware class.
-Tests 291/291.
+compute; 1ns whole-program impossible on this hardware class;
+benchmarkPhysics warmup 2000 disclosed (steady state).
+Tests 295/295.
 
 ## Unreleased — speed codegen
 Council speed hunt (REAL/EDGE gate, refuter, controls): promoted

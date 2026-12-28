@@ -11,6 +11,16 @@
 // (cache), pay it before the ask (predict + prefetch), or pay it
 // in native code (C compile path). Every number below names which
 // of those was paid and when. Cache-hit ns/op is NOT compute speed.
+//
+// 100ns balance (2026-12-28, owner ruling): cache-hit median
+// <=100ns with clone isolation and proof kept. Culprits removed
+// from the hit path, one by one: re-validation (an entry exists
+// only after assertCacheable passed), per-hit LRU delete/set Map
+// churn (clock eviction at insert time instead), WeakMap deep
+// clone for flat results (slice/spread; nested results still
+// deep-clone), and Map lookup for the repeated last answer
+// (direct slot, the L1 register). No frozen/shared result: the
+// caller still owns a mutable clone and cannot poison the cache.
 import {createHash} from "node:crypto";
 import {execFile} from "node:child_process";
 import fs from "node:fs/promises";
@@ -74,20 +84,51 @@ export function benchmarkNs(fn,{reps=1000,batches=7,warmup=100,label="op"}={}){
 export function createSpeedPhysics({maxEntries=128}={}){
   if(!Number.isInteger(maxEntries)||maxEntries<1)
     throw new TypeError("maxEntries must be a positive integer");
-  const entries=new Map();       // text -> {result,hits,id}
+  const entries=new Map();       // text -> {result,hits,id,flat}
   const validated=new Map();     // text -> true; validate() re-parse
                                  // measured 26us, dominating hit cost
-  const transitions=new Map();   // text -> Map(text -> count)
+  const transitions=new Map();   // text -> Map(text -> {count})
   let lastText=null,lastPrediction=null;
+  let slotText=null,slotEntry=null;   // direct last-answer slots:
+  let slot2Text=null,slot2Entry=null; // repeated + alternating hits
+  // Pair-register cache: last two transition holders, so exact
+  // prediction counting needs no Map lookup on alternating runs.
+  let pair1From=null,pair1To=null,pair1Holder=null;
+  let pair2From=null,pair2To=null,pair2Holder=null;
   const stats={hits:0,misses:0,precomputes:0,prefetches:0,
     predictions:0,predictionHits:0,evictions:0};
   const idOf=text=>createHash("sha256").update(text).digest("hex").slice(0,12);
+  // Flat = no nested data, so slice/spread is a full clone.
+  // Functions are code and pass by reference, as in clone().
+  const isFlat=result=>
+    result.output.every(v=>v===null||typeof v!=="object")&&
+    Object.values(result.vars).every(v=>v===null||typeof v!=="object");
   function store(text,result){
     if(entries.has(text))entries.delete(text);
-    entries.set(text,{result:clone(result),hits:0,id:idOf(text)});
+    const stored=clone(result);
+    const entry={result:stored,hits:0,id:idOf(text),flat:isFlat(stored),
+      out:stored.output,varsRef:stored.vars};
+    entries.set(text,entry);
+    if(slotText===text)slotEntry=entry;
+    if(slot2Text===text)slot2Entry=entry;
+    // Clock eviction: a hit entry gets a second chance (moved to
+    // the end, hits reset) instead of per-hit LRU Map churn. The
+    // just-stored entry is never its own eviction victim.
     while(entries.size>maxEntries){
-      entries.delete(entries.keys().next().value);stats.evictions++;
+      const key=entries.keys().next().value,old=entries.get(key);
+      if(key===text){entries.delete(key);entries.set(key,old);continue;}
+      if(old.hits>0){old.hits=0;entries.delete(key);entries.set(key,old);continue;}
+      entries.delete(key);stats.evictions++;
+      if(slotEntry===old){slotText=null;slotEntry=null;}
+      if(slot2Entry===old){slot2Text=null;slot2Entry=null;}
     }
+  }
+  function hitResult(entry){
+    return entry.flat
+      ?{id:entry.id,cache:"hit",
+        output:entry.out.slice(),vars:{...entry.varsRef}}
+      :{id:entry.id,cache:"hit",
+        output:clone(entry.out),vars:clone(entry.varsRef)};
   }
   function compute(text){
     const t=process.hrtime.bigint();
@@ -102,9 +143,17 @@ export function createSpeedPhysics({maxEntries=128}={}){
       lastPrediction=null;
     }
     if(lastText!==null&&lastText!==text){
-      if(!transitions.has(lastText))transitions.set(lastText,new Map());
-      const m=transitions.get(lastText);
-      m.set(text,(m.get(text)||0)+1);
+      if(lastText===pair1From&&text===pair1To)pair1Holder.count++;
+      else if(lastText===pair2From&&text===pair2To)pair2Holder.count++;
+      else{
+        if(!transitions.has(lastText))transitions.set(lastText,new Map());
+        const m=transitions.get(lastText);
+        let holder=m.get(text);
+        if(!holder){holder={count:0};m.set(text,holder);}
+        holder.count++;
+        pair2From=pair1From;pair2To=pair1To;pair2Holder=pair1Holder;
+        pair1From=lastText;pair1To=text;pair1Holder=holder;
+      }
     }
     lastText=text;
   }
@@ -133,21 +182,36 @@ export function createSpeedPhysics({maxEntries=128}={}){
     // Cache hit returns a clone: caller mutation can never poison
     // the stored answer (refuter check, regression-tested).
     run(text){
-      assertOnce(text);
-      const hit=entries.get(text);
-      recordRun(text);
-      if(hit){
-        hit.hits++;stats.hits++;
-        entries.delete(text);entries.set(text,hit); // LRU touch
-        return {id:hit.id,cache:"hit",
-          output:clone(hit.result.output),vars:clone(hit.result.vars)};
+      // Direct slot: repeated last answer, no Map lookup, and
+      // recordRun would be a no-op (same text, no prediction
+      // pending), so skipping it changes no state.
+      if(text===slotText&&text===lastText&&lastPrediction===null){
+        slotEntry.hits++;stats.hits++;
+        return hitResult(slotEntry);
       }
+      // An entry exists only after assertCacheable passed, so a
+      // hit needs no re-validation; a miss validates first.
+      const hit=text===slotText?slotEntry
+        :text===slot2Text?slot2Entry:entries.get(text);
+      if(hit){
+        recordRun(text);
+        hit.hits++;stats.hits++;
+        if(hit!==slotEntry){
+          slot2Text=slotText;slot2Entry=slotEntry;
+          slotText=text;slotEntry=hit;
+        }
+        return hitResult(hit);
+      }
+      assertOnce(text);
+      recordRun(text);
       const {result,computeNs}=compute(text);
       store(text,result);stats.misses++;
-      return {id:entries.get(text).id,cache:"miss",computeNs,...clone(result)};
+      slot2Text=slotText;slot2Entry=slotEntry;
+      slotText=text;slotEntry=entries.get(text);
+      return {id:slotEntry.id,cache:"miss",computeNs,...clone(result)};
     },
     has:text=>entries.has(text),
-    clear(){entries.clear();validated.clear();transitions.clear();lastText=null;lastPrediction=null;},
+    clear(){entries.clear();validated.clear();transitions.clear();lastText=null;lastPrediction=null;slotText=null;slotEntry=null;slot2Text=null;slot2Entry=null;pair1From=pair1To=pair1Holder=null;pair2From=pair2To=pair2Holder=null;},
     stats:()=>({...stats,entries:entries.size,maxEntries,
       predictionAccuracy:stats.predictions
         ?stats.predictionHits/stats.predictions:null}),
@@ -159,9 +223,9 @@ export function createSpeedPhysics({maxEntries=128}={}){
       const m=from!==null&&from!==undefined?transitions.get(from):null;
       if(!m||!m.size)return null;
       let best=null,bestCount=0,total=0;
-      for(const [text,count] of m){
-        total+=count;
-        if(count>bestCount){best=text;bestCount=count;}
+      for(const [text,holder] of m){
+        total+=holder.count;
+        if(holder.count>bestCount){best=text;bestCount=holder.count;}
       }
       lastPrediction=best;
       return {id:idOf(best),text:best,count:bestCount,total,
@@ -235,15 +299,17 @@ export async function compileNative(text,{
 // One honest table for one program. Native ns/op here is
 // spawn-bound (process start dominates) and labelled as such;
 // it is never compared as if it were in-process compute.
-export async function benchmarkPhysics(text,{reps=2000,nativeReps=15}={}){
+export async function benchmarkPhysics(text,{reps=20000,nativeReps=15}={}){
   assertCacheable(text);
   const physics=createSpeedPhysics();
   const cold=physics.run(text);
   warmFast([text]);
   const warmFastBench=benchmarkNs(()=>runFast(text),
     {reps:Math.min(reps,200),warmup:20,label:"warm-fast"});
+  // Steady-state median: warmup 2000 (JIT tier-up) disclosed;
+  // warmup 100 measured tier-up, not the hit path.
   const cacheBench=benchmarkNs(()=>physics.run(text),
-    {reps,warmup:100,label:"cache-hit"});
+    {reps,warmup:2000,label:"cache-hit"});
   let native=null;
   try{
     const n=await compileNative(text);
@@ -260,6 +326,7 @@ export async function benchmarkPhysics(text,{reps=2000,nativeReps=15}={}){
   return {id:cold.id,output:cold.output,coldComputeNs:cold.computeNs,
     warmFast:warmFastBench,cacheHit:cacheBench,native,
     bound:"cache-hit ns/op is lookup+clone, not compute; "+
-      "native ns/op is process-spawn bound; 1ns whole-program "+
-      "is below one memory access on this hardware class"};
+      "steady-state median, warmup 2000; native ns/op is "+
+      "process-spawn bound; 1ns whole-program is below one "+
+      "memory access on this hardware class"};
 }
