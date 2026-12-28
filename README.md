@@ -79,7 +79,7 @@ Invalid programs execute nothing. External text cannot command action.
 
 Measured, reproduce with the commands in SCORES.md:
 
-- Version 0.44.0, tests 291/291, std 110 modules
+- Version 0.45.0, tests 301/301, std 110 modules
 - Autonomous investigator: investigateAutonomously selects its own domain+invariant round-by-round from a coverage map (UCB exploration/novelty/exploitation), clues/steering rejected; budget-480 seed-71 run 0 findings UNKNOWN map, follow-up budget-240 selected the one unsearched domain (package) first from prior coverage. Bound: invariant catalogue/families human-designed, strong autonomous discovery still UNKNOWN
 - Investigator 13 domains (parity, HOLD, proof, MCP/delegate, import, concurrency, resource, JEPA, package, host/deep, live MCP, browser, registry); external Muse Council/Runtime ranking (not shipped in this repo/npm): suggestion → proof → pass/fail → rank PASS only → take top, fail discarded
 - Council-guided repairs (external Muse council, not shipped) H/L/B/R defect classes fixed with regression; reruns 2,880 experiments each, 0 findings in searched space
@@ -93,16 +93,19 @@ Measured, reproduce with the commands in SCORES.md:
 - Forbidden actions blocked 100/100
 - JEPA held-out next-thought ranking 90.2% vs 20% chance
 - Native loop100k+fib20 combined 2.9ms, identical to interpreter
-- Speed physics (src/physics.mjs, opt-in): precompute/cache/predict+
-  prefetch/native-C compile path. Measured steady-state median
-  cache hit ~49-57ns/op repeated, ~73ns alternating (100ns
-  balance bar, clone isolation kept; lookup+clone not compute)
-  vs warm compute fib20 ~108us / loop100k ~166us; native binary
-  spawn ~2.4-2.6ms
-  (process-start bound, compile ~82-111ms paid once). ACT/IMPORT
-  programs are refused caching. Bound: 1ns whole-program is below
-  one memory access on this hardware class; answer-ready-before-ask
-  is the honest form
+- Speed engine v0.45 (src/physics.mjs createSpeedEngine, opt-in):
+  cache/predict+prefetch, native-batch C compute, parallel worker
+  pool. Measured medians this machine class: cache hit ~58-59ns/op
+  repeated (lookup+clone, not compute); warm JS-route fib20
+  ~109us / loop100k ~168us (JS parity); native-batch fib20 ~2.7us
+  (idiomatic hand C ~17us; generated overflow-checked shape
+  triggers GCC partial inlining — same shape hand-written ties), loop100k ~56us (hand C closed-form ~0 wins that shape;
+  overflow checks block it); Python fib20 ~1.19ms / loop ~4.57ms;
+  parallel fib25x16 warmed 18.5ms -> 12.0ms (4 workers, shared
+  CPU). Rust not measured (no rustc here). ACT/IMPORT refused on
+  cached/parallel routes. Bound: repeated/predicted answers beat
+  recompute in any language; cold general compute does not beat
+  C/Rust; 1ns whole-program is below one memory access
 
 Honest limits: Gates 1-4 unpassed, token ratio 0.50 calibration vs bar 0.50,
 library young, full independence and Z tier still ahead. See BARS.md,

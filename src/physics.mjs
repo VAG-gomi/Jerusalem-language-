@@ -26,6 +26,7 @@ import {execFile} from "node:child_process";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import {Worker} from "node:worker_threads";
 import {runFast,warmFast} from "./fast.mjs";
 import {compileToC} from "./codegen-c.mjs";
 import {validate} from "./validator.mjs";
@@ -276,7 +277,45 @@ export async function compileNative(text,{
     await exec(cc,[...flagsUsed,cFile,"-o",bin],timeoutMs);
   }
   const compileMs=Number(process.hrtime.bigint()-t)/1e6;
-  let disposed=false;
+  let disposed=false,batchBin=null,batchCompileMs=null,batchReady=null;
+  // Batch harness: same generated C, main renamed, called reps
+  // times in-process with stdout sunk to /dev/null, timed inside
+  // C. This measures native COMPUTE ns/op, unlike run() whose
+  // ns/op is process-spawn bound. The printf side effect keeps
+  // the computation alive; output parity is proven by run().
+  function ensureBatch(){
+    // Shared promise: concurrent runBatch callers must not exec
+    // a half-built binary (refuter race, regression-tested).
+    if(!batchReady)batchReady=buildBatch();
+    return batchReady;
+  }
+  async function buildBatch(){
+    if(batchBin)return;
+    if(!cSource.includes("int main(void){"))
+      throw new Error("native batch: generated C has no main to rename");
+    const harness=cSource.replace("int main(void){",
+      "static int jerusalem_prog_main(void){")+`
+#include <time.h>
+int main(int argc,char **argv){
+  long long reps=argc>1?atoll(argv[1]):1;
+  if(reps<1)reps=1;
+  if(!freopen("/dev/null","w",stdout))return 2;
+  struct timespec a,b;
+  clock_gettime(CLOCK_MONOTONIC,&a);
+  for(long long i=0;i<reps;i++)if(jerusalem_prog_main()!=0){fprintf(stderr,"JERUSALEM_BATCH_FAIL\\n");return 3;}
+  clock_gettime(CLOCK_MONOTONIC,&b);
+  long long ns=(long long)(b.tv_sec-a.tv_sec)*1000000000LL+(b.tv_nsec-a.tv_nsec);
+  fprintf(stderr,"JERUSALEM_BATCH_NS %lld %lld\\n",ns,reps);
+  return 0;
+}
+`;
+    const batchC=path.join(dir,"batch.c");
+    batchBin=path.join(dir,"batch");
+    await fs.writeFile(batchC,harness);
+    const s=process.hrtime.bigint();
+    await exec(cc,[...flagsUsed,batchC,"-o",batchBin],timeoutMs);
+    batchCompileMs=Number(process.hrtime.bigint()-s)/1e6;
+  }
   return {
     dir,bin,cSource,compileMs,flagsUsed,fallback,
     async run(){
@@ -288,6 +327,27 @@ export async function compileNative(text,{
         .filter(l=>l.length).map(l=>l==="true"?true:l==="false"?false
           :/^-?\d+$/.test(l)?Number(l):l);
       return {output,runMs,route:"native-spawn"};
+    },
+    // In-process native compute: median ns/op over batches.
+    // Bound: compiler may closed-form some loops (that is also
+    // true of hand-written C); PRINT output is sunk, parity is
+    // run()'s job, never assumed from batch timing.
+    async runBatch(reps=100,{batches=5}={}){
+      if(disposed)throw new Error("native binary disposed");
+      if(!Number.isInteger(reps)||reps<1)
+        throw new TypeError("runBatch reps must be a positive integer");
+      if(!Number.isInteger(batches)||batches<1)
+        throw new TypeError("runBatch batches must be a positive integer");
+      await ensureBatch();
+      const per=[];
+      for(let i=0;i<batches;i++){
+        const {stderr}=await exec(batchBin,[String(reps)],timeoutMs);
+        const m=/JERUSALEM_BATCH_NS (\d+) (\d+)/.exec(stderr);
+        if(!m)throw new Error("native batch: timing line missing");
+        per.push(Number(m[1])/Number(m[2]));
+      }
+      return {medianNsPerOp:median(per),minNsPerOp:Math.min(...per),
+        reps,batches,batchCompileMs,route:"native-batch-compute"};
     },
     async dispose(){
       disposed=true;
@@ -329,4 +389,114 @@ export async function benchmarkPhysics(text,{reps=20000,nativeReps=15}={}){
       "steady-state median, warmup 2000; native ns/op is "+
       "process-spawn bound; 1ns whole-program is below one "+
       "memory access on this hardware class"};
+}
+
+// Native compute benchmark: compile once, prove output parity by
+// spawn, then batch-time in-process. Compile cost is reported,
+// never hidden inside ns/op.
+export async function benchmarkNativeCompute(text,{reps=100,batches=5,...opts}={}){
+  const n=await compileNative(text,opts);
+  try{
+    const spawn=await n.run();
+    const batch=await n.runBatch(reps,{batches});
+    return {output:spawn.output,compileMs:n.compileMs,
+      totalCompileMs:n.compileMs+(batch.batchCompileMs??0),
+      flagsUsed:n.flagsUsed,fallback:n.fallback,
+      spawnRunMs:spawn.runMs,...batch,
+      bound:"native-batch ns/op is in-process compute with PRINT "+
+        "sunk; compile paid once and reported; compiler may "+
+        "closed-form some loops, as with hand-written C"};
+  }finally{await n.dispose();}
+}
+
+// v0.45 speed engine: one door, four routes, honest labels.
+//  run()            cache/predict physics (repeated = ~50-100ns)
+//  precompute()     pay early; predictNext/prefetchNext pay
+//                   before the ask (wrong guess wastes only work)
+//  runManyParallel() worker pool throughput for many programs
+//  compileNative()  native C compute for cold single programs
+// No route changes output: parallel output is runFast parity
+// (vars data-only, FN values stripped),
+// cache hits are clone-isolated, ACT/DELEGATE/ASK/IMPORT are
+// refused on every cached/parallel route (outside state).
+export function createSpeedEngine({maxEntries=128,workers}={}){
+  const physics=createSpeedPhysics({maxEntries});
+  const poolSize=workers??Math.max(1,Math.min(8,os.cpus().length));
+  if(!Number.isInteger(poolSize)||poolSize<1||poolSize>64)
+    throw new TypeError("workers must be an integer 1..64");
+  let pool=null,nextId=1,closed=false;
+  const pending=new Map();
+  function ensurePool(){
+    if(closed)throw new Error("speed engine closed");
+    if(!pool)pool=[];
+    while(pool.length<poolSize){
+      // execArgv:[] — workers must not inherit parent flags
+      // (node -e/--input-type parents broke worker startup).
+      const w=new Worker(new URL("./speed-worker.mjs",import.meta.url),
+        {execArgv:[]});
+      w.on("message",msg=>{
+        const p=pending.get(msg.id);
+        if(!p)return;
+        pending.delete(msg.id);
+        if(msg.ok)p.resolve(msg);else p.reject(new Error(msg.error));
+      });
+      w.on("error",err=>{
+        // Dead worker leaves the pool; ensurePool tops up, so
+        // later dispatches never hang on a corpse.
+        const ix=pool?pool.indexOf(w):-1;
+        if(ix>=0)pool.splice(ix,1);
+        for(const [id,p] of pending)
+          if(p.worker===w){pending.delete(id);p.reject(err);}
+      });
+      pool.push(w);
+    }
+    return pool;
+  }
+  const alive=fn=>(...a)=>{if(closed)throw new Error("speed engine closed");return fn(...a);};
+  const engine={
+    run:alive(text=>physics.run(text)),
+    precompute:alive((text,opts)=>physics.precompute(text,opts)),
+    precomputeMany:alive((texts,opts)=>physics.precomputeMany(texts,opts)),
+    predictNext:alive(from=>physics.predictNext(from)),
+    prefetchNext:alive(from=>physics.prefetchNext(from)),
+    has:text=>physics.has(text),
+    clear:()=>physics.clear(),
+    compileNative:(text,opts)=>compileNative(text,opts),
+    benchmarkNativeCompute:(text,opts)=>benchmarkNativeCompute(text,opts),
+    // Throughput route: validate every program on the main
+    // thread first (gate + cacheable heads), then dispatch
+    // round-robin. Order of results matches input order.
+    // Bound: worker startup + message clone are real costs;
+    // small programs lose to sequential run(), heavy batches win.
+    async runManyParallel(texts){
+      if(closed)throw new Error("speed engine closed");
+      if(!Array.isArray(texts))
+        throw new TypeError("runManyParallel needs an array of programs");
+      for(const t of texts)assertCacheable(t);
+      if(!texts.length)return [];
+      const ws=ensurePool();
+      const t0=process.hrtime.bigint();
+      const results=await Promise.all(texts.map((text,i)=>{
+        const id=nextId++,worker=ws[i%ws.length];
+        return new Promise((resolve,reject)=>{
+          pending.set(id,{resolve,reject,worker});
+          worker.postMessage({id,text});
+        });
+      }));
+      const wallNs=Number(process.hrtime.bigint()-t0);
+      return results.map((r,i)=>({index:i,output:r.output,vars:r.vars,
+        computeNs:r.computeNs,route:"parallel",
+        wallNs,workers:ws.length}));
+    },
+    stats:()=>({...physics.stats(),workers:poolSize,
+      poolStarted:pool!==null,closed}),
+    async close(){
+      closed=true;
+      if(pool){const ws=pool;pool=null;
+        await Promise.all(ws.map(w=>w.terminate()));}
+      for(const p of pending.values())p.reject(new Error("speed engine closed"));
+      pending.clear();
+    },
+  };
+  return engine;
 }

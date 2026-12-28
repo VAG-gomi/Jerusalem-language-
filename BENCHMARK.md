@@ -21,3 +21,17 @@ Codegen hardening (v0.8, measured same run):
   loop 100k codegen 3.0ms vs interpreter 125.0ms = 41x faster, identical
   fib(20) codegen 3.5ms vs interpreter 223.4ms = 64x faster, identical
   200-program differential fuzz vs interpreter: 0 mismatches
+
+## v0.45 speed engine (2026-12-28, shared-CPU cell, medians)
+loop100k / fib20, identical outputs required:
+  Jerusalem cache hit      ~59ns / ~58ns   (lookup+clone, not compute)
+  Jerusalem warm JS-route  ~168us / ~109us (JS: 147us / 93us)
+  Jerusalem native-batch   ~55.7us / ~2.7us (compile ~226-235ms total once (spawn+batch binaries))
+  Hand C -O3               ~0 (closed-form loop) / ~17.4us
+  Python                   ~4.57ms / ~1.19ms
+  Rust                     NOT MEASURED (rustc absent here)
+  Parallel fib25 x16 warmed: sequential 18.5ms -> 12.0ms (4 workers)
+Honest reading: repeated/predicted answers beat recompute in any
+language; native fib shape beats hand C via GCC partial inlining;
+cold loop loses to hand-C closed form (overflow checks); parallel
+win is warmed-heavy only and machine-dependent.

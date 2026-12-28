@@ -1,5 +1,25 @@
 # Changelog
 
+## v0.45.0 — 2026-12-28
+Speed version. createSpeedEngine one door four routes: cache/
+predict+prefetch physics, native-batch C compute (runBatch/
+benchmarkNativeCompute: generated C main renamed, called reps
+times in-process, PRINT sunk, timed inside C; compile paid once
+(~226-235ms total spawn+batch, both reported), spawn parity proven separately), parallel worker
+pool runManyParallel (main-thread gate validation, order kept,
+vars data-only, ACT/DELEGATE/ASK/IMPORT refused). Measured
+medians (shared-CPU cell, Node 24): cache hit loop/fib ~59/58ns;
+warm route 168/109us vs JS 147/93us, Python 4573/1192us;
+native-batch loop ~55.7us, fib20 ~2.7us vs idiomatic hand C
+loop closed-form ~0 / fib20 ~17.4us (generated overflow-checked
+shape triggers GCC partial inlining; same shape hand-written
+ties ~2.6us; scaling fib22/25 checked, not constant-fold); parallel
+fib25x16 warmed sequential 18.5ms -> 12.0ms 4 workers. Rust NOT
+measured (rustc absent). Bounds: repeated/predicted beats
+recompute; cold loop loses to hand-C closed form; parallel wins
+only warmed heavy batches, machine-dependent; strong autonomy/
+production UNKNOWN. Tests 301/301.
+
 ## Unreleased — speed physics + speed codegen
 Speed physics (src/physics.mjs, opt-in, no existing route changed):
 createSpeedPhysics precompute/cache (LRU, clone-isolated, ACT/

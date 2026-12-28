@@ -6,7 +6,7 @@
     "test": "node --test"
   },
   "type": "module",
-  "version": "0.44.0",
+  "version": "0.45.0",
   "license": "MIT",
   "main": "src/index.mjs",
   "exports": {
@@ -34,6 +34,7 @@
     "exam002.mjs",
     "phase7-jepa-exam.mjs",
     "bench.mjs",
+    "bench-speed-v045.mjs",
     "bench-programming.mjs",
     "train-jepa-traces.mjs",
     "jepa-weights.json",
