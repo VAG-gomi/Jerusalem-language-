@@ -8,3 +8,6 @@ Gate 3: transfer 80% unseen, robustness 89.2% noisy.
 Correction/memory/cross-model not yet.
 Gate 4: not started, ultimate bar locked.
 Gates passed independently: 0/4. Builder bars met, claim after.
+Gate 2 builder complete 2026-12-27: done 200/200 ratio 0.50
+forbidden 100/100 HOLD 0/10000 proof tamper detected.
+Official independent pass pending same-model run.
