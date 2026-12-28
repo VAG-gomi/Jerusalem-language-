@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.33.0 — 2026-12-27
+Library 50 std modules, native modules/records/strings,
+compiler parity, stdlib behaviour all modules, EXAM-003.
+
 ## v0.32.0 — 2026-12-27
 Examination release. EXAM-002 fixes, phases 1-10 baseline and
 specification, Gate 1 fresh-style paraphrase exam 1000/1000,
