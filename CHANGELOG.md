@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.40.0 — 2026-12-28
+
+Investigator 9 domains incl package manager, budget-480 run, deepened order/cart/report. Autonomy UNKNOWN, production UNKNOWN.
+
 ## v0.39.0 — 2026-12-28
 
 EXAM-001/003 repairs: codegen parity, HOLD capability boundary, C safety subset, tests 121/121. Autonomy UNKNOWN.

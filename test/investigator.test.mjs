@@ -30,10 +30,10 @@ test("investigator: budget validated",async()=>{
 test("investigator: expanded domains searched (mcp/import/concurrency/resource/jepa)",async()=>{
   const r=await investigate({budget:80,seed:5,useC:false});
   assert.equal(r.experimentsRun,80);
-  for(const id of ["INV-MCP-DELEGATE","INV-IMPORT","INV-CONCURRENCY","INV-RESOURCE","INV-JEPA"]){
+  for(const id of ["INV-MCP-DELEGATE","INV-IMPORT","INV-CONCURRENCY","INV-RESOURCE","INV-JEPA","INV-PACKAGE"]){
     assert.ok(r.searchedSpace[id].experiments>=5,id);
     assert.ok(Object.keys(r.searchedSpace[id].families).length>=2,id);}
   const unsearched=r.unknowns.find(u=>u.classification==="UNKNOWN-unsearched");
   assert.ok(!/MCP\/delegate pathways/.test(unsearched.reason));
-  assert.match(unsearched.reason,/package manager/);
+  assert.ok(!/package manager/.test(unsearched.reason));
 });

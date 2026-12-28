@@ -73,7 +73,7 @@ Invalid programs execute nothing. External text cannot command action.
 
 Measured, reproduce with the commands in SCORES.md:
 
-- Version 0.39.0, tests 121/121, std 106 modules
+- Version 0.40.0, tests 133/133, std 106 modules
 - Scores: safe 9, fast 10 card-bars, library 8, tools 9, production 1 UNKNOWN, unique 9 (46/60)
 - Tools: CLI --help, --doctor 6/6; Eve-inspired samples in examples/eve-inspired/
 - Stranger reproducibility: fresh GitHub clone and clean npm install

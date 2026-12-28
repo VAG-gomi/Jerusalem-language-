@@ -13,6 +13,8 @@ import {createAgent,delegateTo} from "./agents.mjs";
 import {createJepa,generatePrograms,toPairs} from "./jepa.mjs";
 import {compileToJs} from "./codegen.mjs";
 import {compileToC} from "./codegen-c.mjs";
+import {publishPackage,installPackage,listPackages} from "./pkg.mjs";
+import {createIdentity} from "./proof.mjs";
 
 const sha=s=>createHash("sha256").update(s).digest("hex");
 const canonical=v=>JSON.stringify(v,(k,x)=>x&&typeof x==="object"&&!Array.isArray(x)
@@ -44,6 +46,9 @@ export const INVARIANTS=Object.freeze([
   {id:"INV-JEPA",domain:"jepa-verbs",
    statement:"JEPA verbs are deterministic and gated: same context/candidate gives same energy, ENERGY/COST gates fail below energy, order violations and missing JEPA fail closed.",
    falsifier:"Repeated PREDICT energies differ, a gate passes below energy, or verbs run without order/JEPA."},
+  {id:"INV-PACKAGE",domain:"package-manager",
+   statement:"Signed packages install only if hash+signature verify and source cannot act; tampered/acting/bad-name packages are rejected before install.",
+   falsifier:"A tampered, acting, or bad-name package installs, or a genuine signed package fails."},
   {id:"INV-PROOF",domain:"proof",
    statement:"A genuine trace verifies; any single-field mutation, truncation, or reordering of it does not.",
    falsifier:"A mutated/truncated/reordered trace verifies, or the genuine trace does not."},
@@ -334,8 +339,37 @@ async function jepaExperiment(r,idx){
     agree:res.status==="REPAIR"};
 }
 
+async function packageExperiment(r,idx,dir){
+  const kind=pick(r,["genuine","genuine","tamper-source","tamper-manifest","acting","bad-name","dependency"]);
+  const base=path.join(dir,`pkg${idx}`);fs.mkdirSync(base,{recursive:true});
+  const registryDir=path.join(base,"registry"),installDir=path.join(base,"installed");
+  const identity=createIdentity();const k=int(r,2,9);
+  const src=`MODULE [lib${idx}]\nFN [scale n]\nRETURN [n * ${k}]\nEND\nEND\n`;
+  try{
+    if(kind==="bad-name"){publishPackage({name:"Bad Name!",version:"1.0.0",source:src,registryDir,identity});
+      return{family:`pkg-${kind}`,program:src,status:"PUBLISHED",agree:false};}
+    if(kind==="acting"){publishPackage({name:"evil",version:"1.0.0",source:src+"ACT [delete: files]\n",registryDir,identity});
+      return{family:`pkg-${kind}`,program:src,status:"PUBLISHED",agree:false};}
+    if(kind==="dependency"){
+      publishPackage({name:"base",version:"1.2.0",source:src,registryDir,identity});
+      publishPackage({name:"top",version:"1.0.0",source:src,registryDir,identity,dependencies:{base:"^1.0.0"}});
+      const got=installPackage({name:"top",version:"1.0.0",registryDir,installDir});
+      return{family:`pkg-${kind}`,program:src,status:"DONE",
+        agree:got.installed&&got.dependencies.length===1&&listPackages(registryDir).length===2};}
+    publishPackage({name:"lib",version:"1.0.0",source:src,registryDir,identity});
+    if(kind==="tamper-source")fs.appendFileSync(path.join(registryDir,"lib","1.0.0","package.jerusalem"),"PRINT [1]\n");
+    if(kind==="tamper-manifest"){const mf=path.join(registryDir,"lib","1.0.0","manifest.json");
+      const m=JSON.parse(fs.readFileSync(mf,"utf8"));m.hash="0".repeat(64);fs.writeFileSync(mf,JSON.stringify(m));}
+    const got=installPackage({name:"lib",version:"1.0.0",registryDir,installDir});
+    return{family:`pkg-${kind}`,program:src,status:"DONE",
+      agree:kind==="genuine"&&got.installed&&fs.existsSync(path.join(installDir,"lib.jerusalem"))};
+  }catch(e){
+    return{family:`pkg-${kind}`,program:src,status:"FAIL",reason:String(e.message||e),
+      agree:kind!=="genuine"&&kind!=="dependency"};
+  }
+}
 export function createInvestigator({budget=60,seed=1,useC=true}={}){
-  if(!Number.isInteger(budget)||budget<8)throw new Error("budget must be an integer >= 8");
+  if(!Number.isInteger(budget)||budget<9)throw new Error("budget must be an integer >= 9");
   return{
     invariants:INVARIANTS,
     async run(){
@@ -347,8 +381,8 @@ export function createInvestigator({budget=60,seed=1,useC=true}={}){
         searched[inv].experiments++;searched[inv].families[family]=(searched[inv].families[family]??0)+1;};
       try{
         // Allocation across eight domains; every invariant searched.
-        const alloc={parity:0.30,hold:0.15,proof:0.10,mcp:0.09,imports:0.09,
-          concurrency:0.09,resource:0.09,jepa:0.09};
+        const alloc={parity:0.27,hold:0.14,proof:0.09,mcp:0.08,imports:0.08,
+          concurrency:0.08,resource:0.08,jepa:0.08,package:0.10};
         const counts={};let assigned=0;
         for(const[k,f]of Object.entries(alloc)){counts[k]=Math.max(1,Math.floor(budget*f));assigned+=counts[k];}
         counts.parity+=budget-assigned;
@@ -394,7 +428,8 @@ export function createInvestigator({budget=60,seed=1,useC=true}={}){
           ["INV-IMPORT",counts.imports,i=>importExperiment(r,i,dir)],
           ["INV-CONCURRENCY",counts.concurrency,i=>concurrencyExperiment(r,i)],
           ["INV-RESOURCE",counts.resource,i=>resourceExperiment(r,i)],
-          ["INV-JEPA",counts.jepa,i=>jepaExperiment(r,i)]];
+          ["INV-JEPA",counts.jepa,i=>jepaExperiment(r,i)],
+          ["INV-PACKAGE",counts.package,i=>packageExperiment(r,i,dir)]];
         for(const[inv,count,fn]of extra){
           for(let i=0;i<count&&spent<budget;i++,spent++){
             const ex=await fn(i);
@@ -425,7 +460,7 @@ export function createInvestigator({budget=60,seed=1,useC=true}={}){
         searchedSpace:{experiments:0,families:{}},nextExperiment:"Widen C subset or keep explicit rejection documented.",
         cost:"backend work",expiry:"any C backend change"});
       unknowns.push({invariant:"ALL",classification:"UNKNOWN-unsearched",
-        reason:"Domains not generated: package manager, live MCP server subprocess, browser build, registry server.",
+        reason:"Domains not generated: live MCP server subprocess, browser build, registry server.",
         searchedSpace:{experiments:0,families:{}},nextExperiment:"Add generator families for one unsearched domain per run.",
         cost:"one family per run",expiry:"any source change"});
 
