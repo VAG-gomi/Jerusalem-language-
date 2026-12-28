@@ -7,6 +7,10 @@ Correctness
 - Fresh20 pilot: success 20/20, proof 20/20, doubt 4/4, token ratio
   3.282 FAIL vs 0.70 bar; session+compact diagnostic ratio 0.854,
   still not pass on tiny tasks (2026-12-28)
+- Fresh larger20 pilot: success 20/20, proof 20/20, invalid 0,
+  tokens 390 vs English+MCP 2371, ratio 0.164 PASS bounded
+  (verbose English template caveat; self-run, not independent proof);
+  earns independent 200-task test, set burned (2026-12-28)
 - Stranger reproducibility v0.34.0: clean npm install ships tests,
   examples DONE, package npm test 91/91 pass (2026-12-28)
 - Gate 1 calibration: 1000 tasks/20 domains, valid 100%, round-trip 100%,
