@@ -58,9 +58,9 @@ test("F-05 verifyTrace rejects empty and truncated traces",async()=>{
   assert.equal(verifyTrace(null),false);
 });
 
-test("F-06 doctor reports invalid input instead of throwing",()=>{
+test("F-06 doctor reports invalid input instead of throwing",async()=>{
   for(const bad of ["garbage",""]){
-    const d=doctor(bad);
+    const d=await doctor(bad);
     assert.equal(d.format,false);assert.equal(typeof d.error,"string");
   }
 });

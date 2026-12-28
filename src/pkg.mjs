@@ -49,9 +49,22 @@ function validateDependencies(deps){
   }
   return deps;
 }
+// Canonical signing payload: dependency keys sorted, so a JSON-equal
+// manifest verifies regardless of stored key order. Verify also
+// accepts the legacy unsorted payload (packages signed before this
+// canonicalisation) but rejects unsigned extra manifest fields.
+const canonicalDeps=deps=>Object.fromEntries(
+  Object.entries(deps||{}).sort(([a],[b])=>a<b?-1:a>b?1:0));
+const signingPayload=(name,version,hash,dependencies)=>
+  JSON.stringify({name,version,hash,
+    dependencies:canonicalDeps(dependencies)});
+const MANIFEST_FIELDS=new Set(["name","version","hash","dependencies",
+  "signature","publicKey"]);
 export function verifyPackageManifest(manifest,source){
   try{
     if(!isPlainObject(manifest)||typeof source!=="string")return false;
+    if(Object.keys(manifest).some(k=>!MANIFEST_FIELDS.has(k)))
+      return false;
     if(!isValidPackageName(manifest.name)||
        !isValidPackageVersion(manifest.version))return false;
     if(typeof manifest.hash!=="string"||sha(source)!==manifest.hash)
@@ -61,11 +74,12 @@ export function verifyPackageManifest(manifest,source){
     const key=canonicalPublicKey(manifest.publicKey);
     if(!key)return false;
     validateDependencies(manifest.dependencies);
-    const payload=JSON.stringify({name:manifest.name,
-      version:manifest.version,hash:manifest.hash,
-      dependencies:manifest.dependencies||{}});
-    return verify(null,Buffer.from(payload),key,
-      Buffer.from(manifest.signature,"base64"));
+    const sig=Buffer.from(manifest.signature,"base64");
+    const payloads=[signingPayload(manifest.name,manifest.version,
+      manifest.hash,manifest.dependencies),
+      JSON.stringify({name:manifest.name,version:manifest.version,
+        hash:manifest.hash,dependencies:manifest.dependencies||{}})];
+    return payloads.some(p=>verify(null,Buffer.from(p),key,sig));
   }catch{return false;}
 }
 // Resolve the explicit trusted set for one package name.
@@ -229,14 +243,25 @@ export function publishPackage({name,version,source,registryDir,identity,
       existing.name===name&&existing.version===version&&
       canonicalPublicKey(existing.publicKey)===key});
   const hash=sha(source);
-  const payload=JSON.stringify({name,version,hash,dependencies});
-  const signature=sign(null,Buffer.from(payload),identity.privateKey)
-    .toString("base64");
+  const sortedDeps=canonicalDeps(dependencies);
+  let signature;
+  try{
+    signature=sign(null,
+      Buffer.from(signingPayload(name,version,hash,sortedDeps)),
+      identity.privateKey).toString("base64");
+  }catch{throw new Error(
+    "publishPackage identity privateKey is not a valid signing key");}
+  const manifest={name,version,hash,dependencies:sortedDeps,signature,
+    publicKey:identity.publicKey};
+  // Self-verify before writing anything: a mismatched identity
+  // (public key A, private key B) must not publish a manifest that
+  // can never verify at install time.
+  if(!verifyPackageManifest(manifest,source))
+    throw new Error(
+      "publishPackage identity privateKey does not match publicKey");
   const realDir=ensurePackageDir(registryDir,name,version);
   for(const f of ["package.jerusalem","manifest.json"])
     assertRegularOrAbsent(path.join(realDir,f));
-  const manifest={name,version,hash,dependencies,signature,
-    publicKey:identity.publicKey};
   writeFileNoFollow(path.join(realDir,"package.jerusalem"),source);
   writeFileNoFollow(path.join(realDir,"manifest.json"),
     JSON.stringify(manifest,null,2));
@@ -398,9 +423,19 @@ export function installPackage({name,version,registryDir,installDir,
     }
     throw e;
   }
-  const build=entry=>({name:entry.name,version:entry.version,
-    hash:entry.hash,installed:true,
-    dependencies:entry.deps.map(d=>build(plan.get(d)))});
+  // Result is linear in installed packages: the first occurrence of
+  // each package expands fully; later occurrences of a shared
+  // (diamond) dependency are {shared:true, dependencies:[]} stubs
+  // instead of re-expanding the subtree exponentially.
+  const expanded=new Set();
+  const build=entry=>{
+    if(expanded.has(entry.name))
+      return {name:entry.name,version:entry.version,hash:entry.hash,
+        installed:true,shared:true,dependencies:[]};
+    expanded.add(entry.name);
+    return {name:entry.name,version:entry.version,hash:entry.hash,
+      installed:true,
+      dependencies:entry.deps.map(d=>build(plan.get(d)))};};
   return build(root);
 }
 

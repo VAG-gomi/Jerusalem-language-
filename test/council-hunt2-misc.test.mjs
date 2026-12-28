@@ -63,7 +63,7 @@ test("22 session: REPORT-start body is not duplicated; stats only count runs",as
   assert.equal(s4.stats().runs,1);
 });
 
-test("23 completions: prefix/document position is real; doctor checks it for real",()=>{
+test("23 completions: prefix/document position is real; doctor checks it for real",async()=>{
   assert.deepEqual(completions("VE"),["VERIFY"]);
   assert.deepEqual(completions("pri"),["PRINT"]);
   assert.ok(completions("").includes("REPORT"));
@@ -75,9 +75,9 @@ test("23 completions: prefix/document position is real; doctor checks it for rea
   assert.deepEqual(completions(p),[]);
   assert.throws(()=>completions(42),
     e=>e instanceof TypeError&&/prefix must be a string/.test(e.message));
-  assert.deepEqual(doctor(p),
+  assert.deepEqual(await doctor(p),
     {format:true,lint:true,debug:true,lsp:true,completions:true,explain:true});
-  assert.equal(doctor("garbage").completions,false);
+  assert.equal((await doctor("garbage")).completions,false);
 });
 
 test("24 ML: labels 1 and \"1\" do not collide in probabilities",()=>{

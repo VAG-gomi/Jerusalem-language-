@@ -1,7 +1,6 @@
 #!/usr/bin/env node
 // MCP stdio server exposing the agent language to other agents.
 // Tools: validate_program, narrate_program, add_numbers, echo.
-import {createInterface} from "node:readline";
 import {validate,narrate} from "./index.mjs";
 import {PACKAGE_NAME,PACKAGE_VERSION} from "./version.mjs";
 const TOOLS=[
@@ -59,7 +58,8 @@ function call(name,args={}){
 const send=o=>process.stdout.write(JSON.stringify(o)+"\n");
 const invalidRequest=()=>send({jsonrpc:"2.0",id:null,
   error:{code:-32600,message:"Invalid Request"}});
-createInterface({input:process.stdin}).on("line",line=>{
+const MAX_LINE_BYTES=8*1024*1024;
+function handleLine(line){
   if(!line.trim())return;
   if(Buffer.byteLength(line)>8*1024*1024){
     send({jsonrpc:"2.0",id:null,
@@ -103,4 +103,39 @@ createInterface({input:process.stdin}).on("line",line=>{
     }
     send({jsonrpc:"2.0",id:msg.id,result});
   }catch(e){send({jsonrpc:"2.0",id:msg.id,error:{code:-32601,message:e.message}});}
+}
+// Bounded line splitter over stdin (readline would buffer an
+// unterminated line without limit, so the 8MiB cap gave no memory
+// bound): past the cap the parse error is sent immediately and the
+// rest of the oversized line is discarded chunk by chunk until its
+// newline, then normal framing resumes.
+let buffer=Buffer.alloc(0),discarding=false;
+process.stdin.on("data",chunk=>{
+  let data=chunk;
+  while(data.length){
+    if(discarding){
+      const idx=data.indexOf(0x0a);
+      if(idx<0)return;
+      discarding=false;data=data.subarray(idx+1);continue;
+    }
+    const idx=data.indexOf(0x0a);
+    if(idx<0){
+      buffer=Buffer.concat([buffer,data]);
+      if(buffer.length>MAX_LINE_BYTES){
+        buffer=Buffer.alloc(0);discarding=true;
+        send({jsonrpc:"2.0",id:null,
+          error:{code:-32700,message:"Parse error: message too large"}});
+      }
+      return;
+    }
+    const line=Buffer.concat([buffer,data.subarray(0,idx)])
+      .toString("utf8");
+    buffer=Buffer.alloc(0);data=data.subarray(idx+1);
+    handleLine(line);
+  }
+});
+process.stdin.on("end",()=>{
+  // A final unterminated line still counts (readline parity).
+  if(!discarding&&buffer.length)handleLine(buffer.toString("utf8"));
+  buffer=Buffer.alloc(0);
 });

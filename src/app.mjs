@@ -28,6 +28,14 @@ export function createShopApp({secret,dbFile,accountFile=null,tls=null,
   if(!secret)throw new Error("createShopApp needs secret");
   if(!dbFile)throw new Error("createShopApp needs dbFile");
   const {X,y}=training||shopTrainingData();
+  // Training labels are exactly approve/review, both present: alien
+  // labels (ok/fraud) previously trained fine and predictRisk then
+  // silently approved everything with score 0. Fail closed.
+  if(!Array.isArray(y)||!y.length||
+     y.some(l=>l!=="approve"&&l!=="review")||
+     !y.includes("approve")||!y.includes("review"))
+    throw new Error(
+      "createShopApp training labels must be approve/review, both present");
   const models={
     tree:trainDecisionTree(X,y),
     forest:trainRandomForest(X,y,{trees:31,seed}),
@@ -47,6 +55,8 @@ export function createShopApp({secret,dbFile,accountFile=null,tls=null,
       const p=m.predictProba(features);
       votes.approve+=p.approve||0;votes.review+=p.review||0;
     }
+    if(!(votes.approve+votes.review>0))
+      throw new Error("predictRisk: models returned no approve/review votes");
     const label=votes.review>votes.approve?"review":"approve";
     return {label,score:Math.round(100*votes.review/3),
       votes:{approve:+(votes.approve/3).toFixed(4),

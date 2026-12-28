@@ -76,7 +76,11 @@ function parseExpr(s) {
     if (tk.t === "num" || tk.t === "str") return { k: "lit", v: tk.v };
     if (tk.t === "op" && tk.v === "(") {
       if (++depth > 128) throw new Error("expression nested too deeply");
-      const e = binary(0); expect(")"); depth--; return e;
+      const e = binary(0); expect(")"); depth--;
+      // A4: parenthesisation is semantic for the chained-comparison
+      // check: (1 < 2) == true is legal, 1 < 2 < 3 is not.
+      if (e && typeof e === "object") e.paren = true;
+      return e;
     }
     if (tk.t === "op" && (tk.v === "!" || tk.v === "-")) {
       if (++depth > 128) throw new Error("expression nested too deeply");
@@ -119,8 +123,8 @@ function parseExpr(s) {
   (function walk(n) {
     if (!n || typeof n !== "object") return;
     if (n.k === "bin" && CMP.includes(n.op) &&
-        ((n.a.k === "bin" && CMP.includes(n.a.op)) ||
-         (n.b.k === "bin" && CMP.includes(n.b.op))))
+        ((n.a.k === "bin" && CMP.includes(n.a.op) && !n.a.paren) ||
+         (n.b.k === "bin" && CMP.includes(n.b.op) && !n.b.paren)))
       throw new Error("chained comparisons are not allowed; use &&");
     walk(n.a); walk(n.b); walk(n.fn);
     if (n.args) n.args.forEach(walk);
@@ -334,6 +338,46 @@ export function runJerusalem(source) {
   // B-06: Number() coercion like the interpreter; strings sum to NaN.
   global.define("sum", a => { if (!Array.isArray(a)) throw new Error("sum of non-list"); return a.reduce((x, y) => x + Number(y), 0); });
   global.define("getf", (r, f) => fieldOf(r, f));
+  // A1: string builtins coerce scalars only; FN/list/record reject
+  // canonically instead of leaking host function source.
+  const tn = v => v === null ? "null" : Array.isArray(v) ? "list" : typeof v;
+  const needStr = (v, name) => {
+    if (["string", "number", "boolean"].includes(typeof v)) return String(v);
+    throw new Error(name + " needs a string, got " + tn(v));
+  };
+  const toJson = x => {
+    let out;
+    try {
+      out = JSON.stringify(x, (k, v) => {
+        if (typeof v === "function")
+          throw new Error("tojson needs a JSON value, got function");
+        return v;
+      });
+    } catch (e) {
+      if (e.message.startsWith("tojson")) throw e;
+      throw new Error("tojson needs a JSON-serializable value");
+    }
+    if (out === undefined) throw new Error("tojson needs a JSON value, got undefined");
+    return out;
+  };
+  // Canonical display for VERIFY last/contains: never host source.
+  const display = v => {
+    if (typeof v === "function") return "<function>";
+    if (v !== null && typeof v === "object") {
+      const seen = new Set();
+      try {
+        return JSON.stringify(v, (k, x) => {
+          if (typeof x === "function") return "<function>";
+          if (x !== null && typeof x === "object") {
+            if (seen.has(x)) return "<circular>";
+            seen.add(x);
+          }
+          return x;
+        });
+      } catch { return "<unserializable>"; }
+    }
+    return String(v);
+  };
   // Standard builtins, mirroring src/builtins.mjs exactly (browser has
   // no Node imports, so the table is duplicated; parity tests pin it).
   const builtins = {
@@ -345,27 +389,27 @@ export function runJerusalem(source) {
     ceil: x => Math.ceil(Number(x)),
     round: x => Math.round(Number(x)),
     pow: (a, b) => Math.pow(Number(a), Number(b)),
-    upper: s => String(s).toUpperCase(),
-    lower: s => String(s).toLowerCase(),
-    trim: s => String(s).trim(),
-    tlen: s => String(s).length,
-    contains: (s, part) => String(s).includes(String(part)),
-    starts: (s, part) => String(s).startsWith(String(part)),
-    ends: (s, part) => String(s).endsWith(String(part)),
-    split: (s, sep) => String(s).split(String(sep)),
-    join: (list, sep) => { if (!Array.isArray(list)) throw new Error("join needs a list"); return list.map(String).join(String(sep)); },
+    upper: s => needStr(s, "upper").toUpperCase(),
+    lower: s => needStr(s, "lower").toLowerCase(),
+    trim: s => needStr(s, "trim").trim(),
+    tlen: s => needStr(s, "tlen").length,
+    contains: (s, part) => needStr(s, "contains").includes(needStr(part, "contains")),
+    starts: (s, part) => needStr(s, "starts").startsWith(needStr(part, "starts")),
+    ends: (s, part) => needStr(s, "ends").endsWith(needStr(part, "ends")),
+    split: (s, sep) => needStr(s, "split").split(needStr(sep, "split")),
+    join: (list, sep) => { if (!Array.isArray(list)) throw new Error("join needs a list"); return list.map(x => needStr(x, "join")).join(needStr(sep, "join")); },
     reverse: list => { if (!Array.isArray(list)) throw new Error("reverse needs a list"); return [...list].reverse(); },
     sort: list => { if (!Array.isArray(list)) throw new Error("sort needs a list"); return [...list].sort((a, b) => Number(a) - Number(b)); },
     avg: list => { if (!Array.isArray(list)) throw new Error("avg needs a list"); return list.reduce((a, x) => a + Number(x), 0) / list.length; },
     maxlist: list => { if (!Array.isArray(list)) throw new Error("maxlist needs a list"); return Math.max(...list.map(Number)); },
     minlist: list => { if (!Array.isArray(list)) throw new Error("minlist needs a list"); return Math.min(...list.map(Number)); },
-    tojson: x => JSON.stringify(x),
-    fromjson: s => JSON.parse(String(s)),
-    substr: (s, a, b) => String(s).slice(a, b),
-    indexof: (s, part) => String(s).indexOf(String(part)),
-    charat: (s, i) => String(s).charAt(i),
+    tojson: x => toJson(x),
+    fromjson: s => JSON.parse(needStr(s, "fromjson")),
+    substr: (s, a, b) => needStr(s, "substr").slice(a, b),
+    indexof: (s, part) => needStr(s, "indexof").indexOf(needStr(part, "indexof")),
+    charat: (s, i) => needStr(s, "charat").charAt(i),
     chr: n => String.fromCharCode(n),
-    codeat: (s, i) => String(s).charCodeAt(i),
+    codeat: (s, i) => needStr(s, "codeat").charCodeAt(i),
   };
   for (const [name, fn] of Object.entries(builtins)) global.define(name, fn);
 
@@ -513,8 +557,8 @@ export function runJerusalem(source) {
       fr.pc++;
       const eq = frame.match(/^last\s*==\s*(.*)$/s);
       const has = frame.match(/^contains:\s*(.*)$/s);
-      if (eq) { if (String(last) !== eq[1].trim()) throw new Error("VERIFY failed: " + frame); }
-      else if (has) { if (!String(last).includes(has[1].trim())) throw new Error("VERIFY failed: " + frame); }
+      if (eq) { if (display(last) !== eq[1].trim()) throw new Error("VERIFY failed: " + frame); }
+      else if (has) { if (!display(last).includes(has[1].trim())) throw new Error("VERIFY failed: " + frame); }
       else evalThen(frame, env, v => { if (!v) throw new Error("VERIFY failed: " + frame); });
     } else if (head === "LIST") {
       const m = frame.match(/^([a-z][a-z0-9_]*)\s*=\s*(.*)$/s); if (!m) throw new Error("bad LIST: " + frame);

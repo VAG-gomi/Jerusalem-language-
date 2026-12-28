@@ -10,7 +10,11 @@
   "license": "MIT",
   "main": "src/index.mjs",
   "exports": {
-    ".": "./src/index.mjs"
+    ".": "./src/index.mjs",
+    "./browser": "./browser/index.mjs",
+    "./browser/index.mjs": "./browser/index.mjs",
+    "./src/*.mjs": "./src/*.mjs",
+    "./package.json": "./package.json"
   },
   "bin": {
     "jerusalem": "src/cli.mjs"

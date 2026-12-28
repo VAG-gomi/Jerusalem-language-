@@ -3,7 +3,12 @@ import {parseExpr} from "./expr.mjs";
 import fs from "node:fs";import path from "node:path";
 import {BUILTIN_JS} from "./builtins.mjs";
 import {fileURLToPath} from "node:url";
-const stdCache=new Map();
+// A5: explicit call-depth bound for native-JS recursion. The
+// interpreter (async) and browser (stack machine) recurse far
+// deeper; fast/selfhost fail deterministically here instead of
+// overflowing the host stack at a host-dependent threshold.
+// Use runAuto/interpreter for deeper recursion.
+export const MAX_CALL_DEPTH=1000;
 const STD_DIR=path.join(path.dirname(fileURLToPath(import.meta.url)),"..","std");
 // Jerusalem -> native JS codegen for the programming core.
 // Reference interpreter stays truth; codegen must match it identically:
@@ -42,7 +47,11 @@ function capturedInit(name){
 }
 function exprJs(src){
   const gen=n=>{
-    if("lit"in n)return JSON.stringify(n.lit);
+    if("lit"in n){
+      // A2: JSON.stringify(Infinity) is "null"; emit the value.
+      if(typeof n.lit==="number"&&!Number.isFinite(n.lit))
+        return n.lit>0?"Infinity":"(-Infinity)";
+      return JSON.stringify(n.lit);}
     if(n.var)return readVar(n.var);
     if(n.field)return `__field(${gen(n.field)},${JSON.stringify(n.name)})`;
     if(n.call)
@@ -56,20 +65,40 @@ function exprJs(src){
   return gen(parseExpr(src));
 }
 export function compileToJs(text,{maxSteps=10000000,importDir=null}={}){
+  // A13: never interpolate an unvalidated option into generated JS.
+  if(typeof maxSteps!=="number"||!Number.isFinite(maxSteps)||maxSteps<0)
+    throw new Error(`compileToJs: maxSteps must be a finite non-negative number, got ${typeof maxSteps==="string"?JSON.stringify(maxSteps):String(maxSteps)}`);
+  if(importDir!==null&&typeof importDir!=="string")
+    throw new Error("compileToJs: importDir must be a string or null");
   const expand=(src,seen)=>{
     return src.split(/\r?\n/).flatMap(line=>{
       const m=line.trim().match(/^IMPORT(?:\s+[!?>~&])?(?:\s+@[NKSJ])?\s*\[([a-z][a-z0-9_-]*)\]$/);
       if(!m)return [line];
       if(seen.has(m[1]))throw new Error(`import cycle ${m[1]}`);
-      let file=importDir?path.join(importDir,`${m[1]}.jerusalem`):null;
-      if(file&&!path.resolve(file).startsWith(path.resolve(importDir)))
-        throw new Error("import escapes importDir");
-      if(!file||!fs.existsSync(file)){
+      // A9: containment on real paths (symlink cannot escape).
+      let file=null;
+      if(importDir){
+        const candidate=path.join(importDir,`${m[1]}.jerusalem`);
+        let exists=true;try{fs.lstatSync(candidate);}catch{exists=false;}
+        if(exists){
+          let real,root;
+          try{real=fs.realpathSync(candidate);root=fs.realpathSync(importDir);}
+          catch{throw new Error(`import not found ${m[1]}`);}
+          if(real!==root&&!real.startsWith(root+path.sep))
+            throw new Error("import escapes importDir");
+          if(!fs.statSync(real).isFile())
+            throw new Error(`import not found ${m[1]}`);
+          file=real;
+        }
+      }
+      if(!file){
         const stdFile=path.join(STD_DIR,`${m[1]}.jerusalem`);
         if(fs.existsSync(stdFile))file=stdFile;
         else throw new Error(`import not found ${m[1]}`);
       }
-      let imported=stdCache.get(file);if(!imported){imported=fs.readFileSync(file,"utf8");stdCache.set(file,imported);}
+      // A10: read fresh every compile; no cache to go stale when
+      // an imported file changes in a long-lived process.
+      const imported=fs.readFileSync(file,"utf8");
       {let depth=0;
        for(const line of imported.split(/\r?\n/)){
          const hm=line.trim().match(/^([A-Z]+)/); if(!hm)continue;
@@ -90,7 +119,13 @@ export function compileToJs(text,{maxSteps=10000000,importDir=null}={}){
   if(v.verdict!=="PASS")throw new Error("gate blocked: "+v.reason);
   const out=[BUILTIN_JS,
     "const __out=[];const __v=Object.create(null);let __steps=0;let __last=null;",
-    `const __cap=()=>{if((++__steps&1023)===0&&__steps>${maxSteps})throw new Error("step cap exceeded");};`,
+    `const __cap=()=>{if(++__steps>${maxSteps})throw new Error("step cap exceeded");};`,
+    "let __depth=0;",
+    'const __display=v=>{if(typeof v==="function")return "<function>";'+
+    'if(v!==null&&typeof v==="object"){const seen=new Set();try{return JSON.stringify(v,(k,x)=>{'+
+    'if(typeof x==="function")return "<function>";'+
+    'if(x!==null&&typeof x==="object"){if(seen.has(x))return "<circular>";seen.add(x);}return x;});}'+
+    'catch{return "<unserializable>";}}return String(v);};',
     'const __tn=v=>v===null?"null":Array.isArray(v)?"list":typeof v;',
     'const __bin=(op,a,b)=>{switch(op){'+
     'case "+":if(typeof a==="number"&&typeof b==="number")return a+b;'+
@@ -124,7 +159,8 @@ export function compileToJs(text,{maxSteps=10000000,importDir=null}={}){
     'const __chkCap=(v,n)=>v!==__UNDEF?v:__getv(n);',
     'const __invoke=(fn,name,args)=>{if(typeof fn!=="function")throw new Error("not callable: "+name);'+
     'if(args.length!==fn.length)throw new Error(name+" expects "+fn.length+" args, got "+args.length);'+
-    'return fn(...args);};'];
+    `if(++__depth>${MAX_CALL_DEPTH}){__depth--;throw new Error("call depth cap ${MAX_CALL_DEPTH} exceeded (fast/selfhost bound; use interpreter/runAuto for deeper recursion)");}`+
+    'try{return fn(...args);}finally{__depth--;}};'];
   let depth=0;const blocks=[];let loopSeq=0;
   const splitTop=s=>{const out=[];let d=0,cur="",q=null;
     for(const c of s){if(q){cur+=c;if(c===q)q=null;continue;}
@@ -152,8 +188,8 @@ export function compileToJs(text,{maxSteps=10000000,importDir=null}={}){
         if(l.operator==="?"){emit(`throw new Error("VERIFY ? natural-language assertion cannot be mechanically verified");`);break;}
         const eq=l.frame.match(/^last\s*==\s*(.*)$/s);
         const has=l.frame.match(/^contains:\s*(.*)$/s);
-        if(eq)emit(`if (String(__last) !== ${JSON.stringify(eq[1].trim())}) throw new Error("VERIFY failed");`);
-        else if(has)emit(`if (!String(__last).includes(${JSON.stringify(has[1].trim())})) throw new Error("VERIFY failed");`);
+        if(eq)emit(`if (__display(__last) !== ${JSON.stringify(eq[1].trim())}) throw new Error("VERIFY failed");`);
+        else if(has)emit(`if (!__display(__last).includes(${JSON.stringify(has[1].trim())})) throw new Error("VERIFY failed");`);
         else emit(`if (!(${exprJs(l.frame)})) throw new Error("VERIFY failed");`);
         break;}
       case "WHEN":emit(`if (${exprJs(l.frame)}) {`);depth++;blocks.push({kind:"WHEN"});break;

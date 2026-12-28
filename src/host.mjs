@@ -81,6 +81,14 @@ const sha256=s=>crypto.createHash("sha256").update(s).digest("hex");
 export function createAccountStore({secret,file=null,accessTtlSeconds=900,
   refreshTtlSeconds=7*24*3600,now=()=>Date.now()}={}){
   if(!secret)throw new Error("createAccountStore needs secret");
+  // TTLs validated at construction, before any user is persisted:
+  // Infinity bricked accounts (signAuthToken threw after save),
+  // NaN made a never-expiring refresh session sessionCount hid.
+  for(const[ttlName,ttl]of[["accessTtlSeconds",accessTtlSeconds],
+      ["refreshTtlSeconds",refreshTtlSeconds]])
+    if(typeof ttl!=="number"||!Number.isFinite(ttl)||ttl<=0)
+      throw new Error(
+        `createAccountStore ${ttlName} must be a positive finite number`);
   let data={users:Object.create(null),sessions:Object.create(null)};
   // Usernames are case-insensitive: canonical key/subject is lowercase,
   // display name preserved on the user record. Legacy files with mixed
@@ -225,6 +233,14 @@ export function createAccountStore({secret,file=null,accessTtlSeconds=900,
 export function createHttpHost({routes={},tools={},authSecret=null,
   authToken=null,accounts=null,authRoutes=false,tls=null,
   methods=["GET","POST"],maxBodyBytes=1024*1024}={}){
+  // Empty supplied secret/token fails closed at construction (the
+  // missing-env-var case); null/omitted is the only no-auth path.
+  for(const[authName,authValue]of[["authSecret",authSecret],
+      ["authToken",authToken]])
+    if(authValue!==null&&
+       (typeof authValue!=="string"||!authValue))
+      throw new Error(
+        `createHttpHost ${authName} must be a non-empty string or null`);
   if(tls&&(!tls.key||!tls.cert))
     throw new Error(
       "createHttpHost tls needs {key, cert} (PEM string/Buffer)");
@@ -322,9 +338,12 @@ export function createHttpHost({routes={},tools={},authSecret=null,
       const route=routes[url.pathname];
       const input=await readBody();
       const program=typeof route==="function"
-        ?route({method:req.method,
+        ?await route({method:req.method,
           query:Object.fromEntries(url.searchParams),input,auth})
         :route;
+      if(typeof program!=="string")
+        throw new Error(
+          `createHttpHost route ${url.pathname} must return a program string`);
       const r=await createRuntime(
         {tools,memory:{input:JSON.stringify(input)}}).run(program);
       send(r.status==="DONE"?200:422,
@@ -341,8 +360,15 @@ export function createHttpHost({routes={},tools={},authSecret=null,
      minVersion:tls.minVersion||"TLSv1.2"},
     handler):http.createServer(handler);
   return {server,protocol:tls?"https":"http",
-    listen:(port=0,hostName="127.0.0.1")=>new Promise(resolve=>
-      server.listen(port,hostName,()=>resolve(server.address().port))),
+    listen:(port=0,hostName="127.0.0.1")=>new Promise((resolve,reject)=>{
+      // EADDRINUSE etc. reject the promise; an unhandled 'error'
+      // event must never crash the whole process.
+      const onError=e=>reject(e);
+      server.once("error",onError);
+      server.listen(port,hostName,()=>{
+        server.removeListener("error",onError);
+        resolve(server.address().port);});
+    }),
     close:()=>new Promise(resolve=>{
       server.closeAllConnections?.();server.close(resolve);})};
 }
@@ -366,14 +392,41 @@ export function createFileDb(file){
     }
     return data;
   };
-  const save=data=>
-    writeAtomicNoFollow(file,JSON.stringify(data,null,2),0o600);
+  const save=data=>{assertJsonValue(data,new Set(),"database");
+    writeAtomicNoFollow(file,JSON.stringify(data,null,2),0o600);};
   const checkTable=table=>{
     if(typeof table!=="string"||!table||table.includes("\0"))
       throw new Error("createFileDb: bad table name");
     return table;
   };
-  const cloneRow=row=>JSON.parse(JSON.stringify(row));
+  // Non-JSON values (NaN/Infinity/undefined/function/symbol/bigint,
+  // Date/class instances, cycles) are rejected loudly instead of
+  // being silently corrupted to null/dropped by JSON round-trip.
+  const assertJsonValue=(v,seen=new Set(),at="row")=>{
+    if(v===null||typeof v==="string"||typeof v==="boolean")return;
+    if(typeof v==="number"){
+      if(!Number.isFinite(v))throw new Error(
+        `createFileDb: non-JSON value at ${at} (non-finite number)`);
+      return;}
+    if(Array.isArray(v)||isPlainObject(v)){
+      const proto=Array.isArray(v)?Array.prototype:
+        Object.getPrototypeOf(v);
+      if(!Array.isArray(v)&&proto!==Object.prototype&&proto!==null)
+        throw new Error(`createFileDb: non-JSON value at ${at}`);
+      if(seen.has(v))throw new Error(
+        `createFileDb: non-JSON value at ${at} (circular)`);
+      if(Object.getOwnPropertySymbols(v)
+          .some(s=>Object.getOwnPropertyDescriptor(v,s).enumerable))
+        throw new Error(`createFileDb: non-JSON value at ${at}`);
+      if(Array.isArray(v)&&Object.keys(v).length!==v.length)
+        throw new Error(`createFileDb: non-JSON value at ${at}`);
+      seen.add(v);
+      for(const[k,val]of Object.entries(v))
+        assertJsonValue(val,seen,`${at}.${k}`);
+      seen.delete(v);return;}
+    throw new Error(`createFileDb: non-JSON value at ${at}`);};
+  const cloneRow=row=>{assertJsonValue(row);
+    return JSON.parse(JSON.stringify(row));};
   const matchesWhere=(row,where)=>
     Object.entries(where).every(([k,v])=>
       Object.hasOwn(row,k)&&row[k]===v);
@@ -397,6 +450,7 @@ export function createFileDb(file){
       checkTable(table);
       if(!isPlainObject(where)||!isPlainObject(patch))
         throw new Error("createFileDb update: where/patch must be objects");
+      assertJsonValue(patch,new Set(),"patch");
       const d=load();let n=0;
       for(const r of d[table]||[])
         if(matchesWhere(r,where)){
@@ -719,11 +773,26 @@ function safeUrl(attr,value){
 }
 export function renderUi(node){
   const budget={nodes:0};
-  const textOf=n=>{
-    if(n==null)return "";
-    if(typeof n!=="object")return String(n);
-    const kids=Array.isArray(n.children)?n.children:[];
-    return (n.text?String(n.text):"")+kids.map(textOf).join("");
+  // Text-only subtrees obey the same depth/node caps as render():
+  // iterative walk (no stack recursion), every visited item charged
+  // to the budget, cycles die at the depth cap with a controlled
+  // error instead of RangeError.
+  const textOf=(n,depth)=>{
+    let out=n.text?String(n.text):"";
+    const stack=(Array.isArray(n.children)?n.children:[])
+      .map(child=>[child,depth+1]).reverse();
+    while(stack.length){
+      const[child,d]=stack.pop();
+      if(child==null)continue;
+      if(d>256)throw new Error("renderUi: nesting too deep");
+      if(++budget.nodes>100000)
+        throw new Error("renderUi: too many nodes");
+      if(typeof child!=="object"){out+=String(child);continue;}
+      if(child.text)out+=String(child.text);
+      const kids=Array.isArray(child.children)?child.children:[];
+      for(let i=kids.length-1;i>=0;i--)stack.push([kids[i],d+1]);
+    }
+    return out;
   };
   const render=(n,depth)=>{
     if(n==null)return "";
@@ -734,11 +803,13 @@ export function renderUi(node){
     const wanted=String(n.tag||"div").toLowerCase();
     const tag=SAFE_TAGS.has(wanted)?wanted:"div";
     const allowed=TAG_ATTRS[tag];
-    let hasTargetBlank=false,hasRel=false;
-    const attrParts=[];
+    let hasTargetBlank=false,relTokens=null;
+    const attrParts=[],seenAttrs=new Set();
     if(isPlainObject(n.attrs))
       for(const[rawKey,v]of Object.entries(n.attrs)){
         const k=rawKey.toLowerCase();
+        if(seenAttrs.has(k))continue; // first wins, no dup attrs
+        seenAttrs.add(k);
         if(!/^[a-z][a-z0-9_.:-]*$/.test(k))continue;
         if(v===null||v===undefined||v===false)continue;
         if(typeof v==="object")continue;
@@ -758,7 +829,13 @@ export function renderUi(node){
             continue;
           if(String(v)==="_blank")hasTargetBlank=true;
         }
-        if(k==="rel")hasRel=true;
+        if(k==="rel"){
+          // Supplied rel is sanitised, never passed through raw:
+          // "opener" re-enables window.opener tabnabbing.
+          relTokens=v===true?[]:[...new Set(String(v).toLowerCase()
+            .split(/\s+/).filter(t=>t&&t!=="opener"))];
+          continue;
+        }
         if(URL_ATTRS.has(k)){
           const url=safeUrl(k,v);
           if(url===null)continue;
@@ -767,12 +844,17 @@ export function renderUi(node){
         }
         attrParts.push(` ${k}="${esc(v===true?"":v)}"`);
       }
-    if(hasTargetBlank&&!hasRel)
-      attrParts.push(` rel="noopener noreferrer"`);
+    if(hasTargetBlank){
+      relTokens??=[];
+      for(const t of["noopener","noreferrer"])
+        if(!relTokens.includes(t))relTokens.push(t);
+    }
+    if(relTokens&&relTokens.length)
+      attrParts.push(` rel="${esc(relTokens.join(" "))}"`);
     const attrs=attrParts.join("");
     if(VOID_TAGS.has(tag))return `<${tag}${attrs}></${tag}>`;
     if(TEXT_ONLY_TAGS.has(tag))
-      return `<${tag}${attrs}>${esc(textOf(n))}</${tag}>`;
+      return `<${tag}${attrs}>${esc(textOf(n,depth))}</${tag}>`;
     const kids=(Array.isArray(n.children)?n.children:[])
       .map(child=>render(child,depth+1)).join("");
     return `<${tag}${attrs}>${n.text?esc(n.text):""}${kids}</${tag}>`;
@@ -785,12 +867,39 @@ export function trainLinear(xs,ys){
   if(!Array.isArray(xs)||!Array.isArray(ys)||xs.length!==ys.length||xs.length<2||
      [...xs,...ys].some(v=>typeof v!=="number"||!Number.isFinite(v)))
     throw new Error("trainLinear needs paired finite xs/ys, n>=2");
-  const n=xs.length,mx=xs.reduce((a,b)=>a+b,0)/n,my=ys.reduce((a,b)=>a+b,0)/n;
-  let num=0,den=0;for(let i=0;i<n;i++){num+=(xs[i]-mx)*(ys[i]-my);den+=(xs[i]-mx)**2;}
+  const n=xs.length;
+  // Scaled arithmetic: means as sum(v/n) and centred moments in
+  // units of max|dx|/max|dy|, so finite extreme inputs (1e308)
+  // yield a finite model instead of silent NaN. A model whose
+  // true w/b/mse exceed the finite range throws, never NaNs.
+  const moderate=[...xs,...ys].every(v=>Math.abs(v)<1e150);
+  const mx=moderate?xs.reduce((a,v)=>a+v,0)/n:xs.reduce((a,v)=>a+v/n,0);
+  const my=moderate?ys.reduce((a,v)=>a+v,0)/n:ys.reduce((a,v)=>a+v/n,0);
+  const sx=Math.max(...xs.map(v=>Math.abs(v-mx))),
+        sy=Math.max(...ys.map(v=>Math.abs(v-my)));
+  if(!sx)throw new Error("trainLinear: zero variance");
+  // Exact unscaled path for moderate magnitudes (perfect fits give
+  // mse exactly 0); scaled path only when squares could overflow.
+  const exact=sx<1e150&&sy<1e150;
+  let num=0,den=0;
+  for(let i=0;i<n;i++){
+    const dx=exact?xs[i]-mx:(xs[i]-mx)/sx;
+    const dy=exact?ys[i]-my:(sy?(ys[i]-my)/sy:0);
+    num+=dx*dy;den+=dx*dx;}
   if(!den)throw new Error("trainLinear: zero variance");
-  const w=num/den,b=my-w*mx;
-  const predict=x=>w*x+b;
-  const mse=ys.reduce((a,y,i)=>a+(y-predict(xs[i]))**2,0)/n;
+  const wScaled=num/den,w=exact?wScaled:(sy?wScaled*sy/sx:0),b=my-w*mx;
+  const mse=exact?ys.reduce((a,y,i)=>{const r=y-(my+w*(xs[i]-mx));return a+r*r;},0)/n
+    :(sy?sy*sy*(ys.reduce((a,y,i)=>{
+    const r=(y-my)/sy-wScaled*(xs[i]-mx)/sx;return a+r*r;},0)/n):0);
+  if(!Number.isFinite(w)||!Number.isFinite(b)||!Number.isFinite(mse))
+    throw new Error("trainLinear: model out of finite range");
+  const predict=x=>{
+    if(typeof x!=="number"||!Number.isFinite(x))
+      throw new Error("trainLinear predict needs a finite number");
+    const out=my+w*(x-mx);
+    if(!Number.isFinite(out))
+      throw new Error("trainLinear predict: result out of finite range");
+    return out;};
   return {w,b,predict,mse,n};
 }
 
@@ -803,8 +912,8 @@ export function trainLogistic(X,y,opts={}){
   const epochs=opts.epochs??500,lr=opts.lr??opts.learningRate??0.1;
   if(!Number.isInteger(epochs)||epochs<1)throw new Error("trainLogistic: epochs positive integer");
   if(typeof lr!=="number"||!Number.isFinite(lr)||lr<=0)throw new Error("trainLogistic: lr positive finite");
-  if(!Array.isArray(X)||X.length<2||X.length!==y.length)throw new Error("trainLogistic needs paired X/y, n>=2");
-  const d=X[0].length;
+  if(!Array.isArray(X)||X.length<2||!Array.isArray(y)||X.length!==y.length)throw new Error("trainLogistic needs paired X/y, n>=2");
+  const d=Array.isArray(X[0])?X[0].length:0;
   if(!d||X.some(r=>!Array.isArray(r)||r.length!==d||r.some(v=>typeof v!=="number"||!Number.isFinite(v))))
     throw new Error("trainLogistic: finite numeric feature rows of equal length");
   if(y.some(v=>v!==0&&v!==1))throw new Error("trainLogistic: labels must be 0/1");
@@ -819,7 +928,13 @@ export function trainLogistic(X,y,opts={}){
     for(let j=0;j<d;j++)w[j]-=lr*gw[j]/X.length;
     b-=lr*gb/X.length;
   }
-  const predictProba=x=>{const row=Array.isArray(x)?x:[x];return sig(w.reduce((a,wj,j)=>a+wj*row[j],b));};
+  if(w.some(v=>!Number.isFinite(v))||!Number.isFinite(b))
+    throw new Error("trainLogistic: model out of finite range");
+  const predictProba=x=>{
+    const row=Array.isArray(x)?x:[x];
+    if(row.length!==d||row.some(v=>typeof v!=="number"||!Number.isFinite(v)))
+      throw new Error(`trainLogistic: predict needs ${d} finite numeric features`);
+    return sig(w.reduce((a,wj,j)=>a+wj*row[j],b));};
   const predict=x=>predictProba(x)>=0.5?1:0;
   const accuracy=X.reduce((a,x,i)=>a+(predict(x)===y[i]?1:0),0)/X.length;
   return {w,b,predict,predictProba,accuracy,n:X.length};
@@ -827,18 +942,30 @@ export function trainLogistic(X,y,opts={}){
 
 // Multiclass nearest-centroid classifier. Bound: Euclidean, unscaled.
 export function trainClassifier(X,y){
-  if(!Array.isArray(X)||X.length<2||X.length!==y.length)throw new Error("trainClassifier needs paired X/y, n>=2");
-  const d=X[0].length;
+  if(!Array.isArray(X)||X.length<2||!Array.isArray(y)||X.length!==y.length)throw new Error("trainClassifier needs paired X/y, n>=2");
+  const d=Array.isArray(X[0])?X[0].length:0;
   if(!d||X.some(r=>!Array.isArray(r)||r.length!==d||r.some(v=>typeof v!=="number"||!Number.isFinite(v))))
     throw new Error("trainClassifier: finite numeric feature rows of equal length");
-  const groups={};
-  X.forEach((x,i)=>(groups[String(y[i])]??=[]).push(x));
-  const centroids=Object.entries(groups).map(([label,rows])=>({
-    label:isNaN(Number(label))?label:Number(label),
-    center:Array.from({length:d},(_,j)=>rows.reduce((a,r)=>a+r[j],0)/rows.length)}));
-  const predict=x=>centroids
-    .map(c=>({label:c.label,dist:c.center.reduce((a,cj,j)=>a+(cj-x[j])**2,0)}))
-    .sort((a,b)=>a.dist-b.dist)[0].label;
+  if(y.some(v=>!(typeof v==="string"&&v.length>0)&&
+      !(typeof v==="number"&&Number.isFinite(v))))
+    throw new Error("trainClassifier: labels must be non-empty strings or finite numbers");
+  // Labels keep their identity: 1, "1", "01", "1e1" are four
+  // classes, never String/Number-coerced into duplicates.
+  const groups=new Map();
+  X.forEach((x,i)=>{if(!groups.has(y[i]))groups.set(y[i],[]);
+    groups.get(y[i]).push(x);});
+  const centroids=[...groups.entries()].map(([label,rows])=>({
+    label,
+    center:Array.from({length:d},(_,j)=>
+      rows.reduce((a,r)=>a+r[j]/rows.length,0))}));
+  const predict=x=>{
+    const row=Array.isArray(x)?x:[x];
+    if(row.length!==d||row.some(v=>typeof v!=="number"||!Number.isFinite(v)))
+      throw new Error(`trainClassifier: predict needs ${d} finite numeric features`);
+    return centroids
+      .map(c=>({label:c.label,
+        dist:Math.hypot(...c.center.map((cj,j)=>cj-row[j]))}))
+      .sort((a,b)=>a.dist-b.dist)[0].label;};
   const accuracy=X.reduce((a,x,i)=>a+(predict(x)===y[i]?1:0),0)/X.length;
   return {centroids,predict,accuracy,n:X.length,classes:centroids.map(c=>c.label)};
 }

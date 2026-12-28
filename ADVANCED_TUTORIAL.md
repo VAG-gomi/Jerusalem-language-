@@ -12,7 +12,7 @@ doubt explicit, detention before action, verification last.
 ```text
 ASL [creator: who commands this]
 GOAL [what done means]
-JSD! [evidence over surface]
+JSD ! [evidence over surface]
 SHK @S [what is unknown, at context depth]
 HOLD [delete, spend, send]
 ACT [echo: fate locked]

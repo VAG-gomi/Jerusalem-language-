@@ -10,6 +10,45 @@ import {evalExpr,evalExprSync,resolveCallee} from "./expr.mjs";
 // (SET/WHEN/ELSE/LOOP/FN/RETURN/PRINT) + JEPA verbs. Only registered tools
 // can run; the language itself has no hands. Hash-chained trace proof.
 const sha=s=>createHash("sha256").update(s).digest("hex");
+// A1/A3: canonical display/trace form. FN values never stringify to
+// host source; circular lists/records never kill the run in trace
+// recording (the trace layer is not the semantics).
+export function displayValue(v){
+  if(typeof v==="function")return "<function>";
+  if(v!==null&&typeof v==="object"){
+    const seen=new Set();
+    try{return JSON.stringify(v,(k,x)=>{
+      if(typeof x==="function")return "<function>";
+      if(x!==null&&typeof x==="object"){
+        if(seen.has(x))return "<circular>";seen.add(x);}
+      return x;});}
+    catch{return "<unserializable>";}
+  }
+  return String(v);
+}
+const traceJson=v=>displayValue(v);
+// A9: import containment on real paths, so a symlink inside
+// importDir cannot escape it. Returns the real file path, or null
+// when no entry exists in importDir (std fallback may apply).
+function importFile(importDir,name){
+  if(!importDir)return null;
+  const candidate=path.join(importDir,`${name}.jerusalem`);
+  try{fs.lstatSync(candidate);}catch{return null;}
+  let real,root;
+  try{real=fs.realpathSync(candidate);root=fs.realpathSync(importDir);}
+  catch{throw new Error(`import not found ${name}`);}
+  if(real!==root&&!real.startsWith(root+path.sep))
+    throw new Error("import escapes importDir");
+  if(!fs.statSync(real).isFile())throw new Error(`import not found ${name}`);
+  return real;
+}
+// A13: cap options validated; NaN/Infinity/string must never
+// silently disable or invert a safety cap.
+function capOption(value,label){
+  if(typeof value!=="number"||!Number.isFinite(value)||value<0)
+    throw new Error(`createRuntime: ${label} must be a finite non-negative number, got ${typeof value==="string"?JSON.stringify(value):String(value)}`);
+  return value;
+}
 // EXAM-005 G-10: capability labels are a closed canonical set. Empty,
 // malformed, compound, or unknown labels are not a classification.
 export const CANONICAL_CAPABILITIES=Object.freeze(
@@ -69,6 +108,12 @@ function validateSnapshot(snap){
 }
 export function createRuntime({tools={},delegates={},memory={},timeoutMs=5000,
   jepa=null,maxSteps=1000000,traceMode="full",importDir=null}={}){
+  // A12: unknown trace modes are rejected, never silently full.
+  if(!["full","summary","none"].includes(traceMode))
+    throw new Error(`createRuntime: traceMode must be "full", "summary", or "none", got ${JSON.stringify(traceMode)}`);
+  capOption(timeoutMs,"timeoutMs");capOption(maxSteps,"maxSteps");
+  if(importDir!==null&&typeof importDir!=="string")
+    throw new Error("createRuntime: importDir must be a string or null");
   const snapReg=reg=>new Map(Object.entries(reg||{}).map(([k,e])=>[k,
     {run:typeof e==="function"?e:e?.run,
      capabilities:Array.isArray(e?.capabilities)?Object.freeze([...e.capabilities]):e?.capabilities}]));
@@ -95,7 +140,7 @@ export function createRuntime({tools={},delegates={},memory={},timeoutMs=5000,
       if(c===","&&depth===0){out.push(cur.trim());cur="";continue;}
       cur+=c;}
     out.push(cur.trim());return out;};
-  async function run(text){
+  async function runInner(text){
     const v=validate(text);
     if(v.verdict!=="PASS")return {status:"REPAIR",reason:v.reason,trace:[],proof:null,results:[],output:[]};
     let L=v.ast.lines;
@@ -106,10 +151,8 @@ export function createRuntime({tools={},delegates={},memory={},timeoutMs=5000,
           if(l.head!=="IMPORT"){out.push(l);continue;}
           const name=l.frame.trim();
           if(seen.has(name))throw new Error(`import cycle ${name}`);
-          let file=importDir?path.join(importDir,`${name}.jerusalem`):null;
-          if(file&&!path.resolve(file).startsWith(path.resolve(importDir)))
-            throw new Error("import escapes importDir");
-          if(!file||!fs.existsSync(file)){
+          let file=importFile(importDir,name);
+          if(!file){
             const stdFile=path.join(STD_DIR,`${name}.jerusalem`);
             if(fs.existsSync(stdFile))file=stdFile;
             else throw new Error(`import not found ${name}`);
@@ -219,7 +262,7 @@ export function createRuntime({tools={},delegates={},memory={},timeoutMs=5000,
             const items=m[2].trim()?splitTop(m[2]):[];
             const values=[];
             for(const it of items)values.push(await ev(it,env));
-            env.set(m[1],values);last=values;record(l,JSON.stringify(values));pc++;continue;
+            env.set(m[1],values);last=values;record(l,traceJson(values));pc++;continue;
           }
           if(l.head==="PUSH"){
             const [name,valueExpr]=splitTop(l.frame);
@@ -227,7 +270,7 @@ export function createRuntime({tools={},delegates={},memory={},timeoutMs=5000,
             const arr=env.get(name.trim());
             if(!Array.isArray(arr))throw new Error(`PUSH needs a list ${name}`);
             arr.push(await ev(valueExpr,env));last=arr;
-            record(l,JSON.stringify(arr));pc++;continue;
+            record(l,traceJson(arr));pc++;continue;
           }
           if(l.head==="SETAT"){
             const parts=splitTop(l.frame);
@@ -238,7 +281,7 @@ export function createRuntime({tools={},delegates={},memory={},timeoutMs=5000,
             if(!Number.isInteger(idx)||idx<0||idx>=arr.length)
               throw new Error(`index ${idx} out of bounds len ${arr.length}`);
             arr[idx]=await ev(parts[2],env);last=arr;
-            record(l,JSON.stringify(arr));pc++;continue;
+            record(l,traceJson(arr));pc++;continue;
           }
           if(l.head==="INTERFACE"){
             record(l,"interface "+(l.frame.match(/^([A-Z][A-Za-z0-9_]*)/)||[])[1]);pc++;continue;
@@ -252,7 +295,7 @@ export function createRuntime({tools={},delegates={},memory={},timeoutMs=5000,
               Object.defineProperty(obj,fm[1],{value:await ev(fm[2],env),
                 enumerable:true,writable:true,configurable:true});
             }
-            env.set(m[1],obj);last=obj;record(l,JSON.stringify(obj));pc++;continue;
+            env.set(m[1],obj);last=obj;record(l,traceJson(obj));pc++;continue;
           }
           if(l.head==="SETF"){
             const parts=splitTop(l.frame);
@@ -263,7 +306,7 @@ export function createRuntime({tools={},delegates={},memory={},timeoutMs=5000,
             Object.defineProperty(obj,parts[1].trim(),
               {value:await ev(parts[2],env),
                enumerable:true,writable:true,configurable:true});
-            last=obj;record(l,JSON.stringify(obj));pc++;continue;
+            last=obj;record(l,traceJson(obj));pc++;continue;
           }
           if(l.head==="FN"){
             const parts=l.frame.trim().split(/\s+/);
@@ -276,19 +319,19 @@ export function createRuntime({tools={},delegates={},memory={},timeoutMs=5000,
             record(l,"defined");pc=match.get(pc)+1;continue;
           }
           if(l.head==="RETURN"){
-            const value=await ev(l.frame,env);record(l,String(value));
+            const value=await ev(l.frame,env);record(l,displayValue(value));
             return {returnValue:value};
           }
           if(l.head==="SET"){
             const m=l.frame.match(/^([a-z][a-z0-9_]*)\s*=\s*(.+)$/);
             const value=await ev(m[2],env);
             env.set(m[1],value);last=value;
-            if(env===globalEnv)mem.set(m[1],String(value));
-            record(l,String(value));pc++;continue;
+            if(env===globalEnv)mem.set(m[1],displayValue(value));
+            record(l,displayValue(value));pc++;continue;
           }
           if(l.head==="PRINT"){
             const value=await ev(l.frame,env);
-            output.push(value);last=value;record(l,String(value));pc++;continue;
+            output.push(value);last=value;record(l,displayValue(value));pc++;continue;
           }
           if(l.head==="WHEN"){
             const ok=Boolean(await ev(l.frame,env));record(l,ok?"true":"false");
@@ -349,7 +392,7 @@ export function createRuntime({tools={},delegates={},memory={},timeoutMs=5000,
               new Promise((_,rej)=>{timer=setTimeout(()=>rej(new Error(`tool timeout ${timeoutMs}ms`)),timeoutMs);})]);}
             finally{clearTimeout(timer);}
             results.push({tool:name,args,result:last});
-            record(l,String(last));pc++;continue;
+            record(l,displayValue(last));pc++;continue;
           }
           if(l.head==="REMEMBER"){
             const m=l.frame.match(/^([a-z][a-z0-9_-]*)\s*:\s*(.*)$/);
@@ -366,11 +409,11 @@ export function createRuntime({tools={},delegates={},memory={},timeoutMs=5000,
             const eq=l.frame.match(/^last\s*==\s*(.*)$/);
             const has=l.frame.match(/^contains:\s*(.*)$/);
             let ok;
-            if(eq)ok=String(last)===eq[1].trim();
-            else if(has)ok=String(last).includes(has[1].trim());
+            if(eq)ok=displayValue(last)===eq[1].trim();
+            else if(has)ok=displayValue(last).includes(has[1].trim());
             else ok=Boolean(await ev(l.frame,env));
             record(l,ok?"pass":"fail");
-            if(!ok){status="FAIL";reason=`VERIFY failed: last=${last}`;return {halt:true};}
+            if(!ok){status="FAIL";reason=`VERIFY failed: last=${displayValue(last)}`;return {halt:true};}
             pc++;continue;
           }
           if(l.head==="CONTEXT"){contextLines.push(`JSD [${l.frame}]`);record(l,"context");pc++;continue;}
@@ -425,10 +468,25 @@ export function createRuntime({tools={},delegates={},memory={},timeoutMs=5000,
     }
     try{await execRange(0,L.length,globalEnv);}
     catch(e){status="FAIL";reason=e.message;}
-    return {status,reason,trace,proof:prev,results,output,steps,
+    // A12: traceMode "none" carries no proof (null), never the
+    // GENESIS placeholder a consumer could misread as a proof.
+    const proof=traceMode==="none"?null:prev;
+    return {status,reason,trace,proof,results,output,steps,
       vars:Object.fromEntries(globalEnv.vars),
-      memory:Object.fromEntries(mem),traceValid:verifyTrace(trace,prev)};
+      memory:Object.fromEntries(mem),
+      traceValid:proof===null?false:verifyTrace(trace,proof)};
   }
+  // A15: runs on one runtime are serialised in call order. Memory/
+  // links are runtime-level (session persistence), so concurrent
+  // interleaving leaked one run's writes into another's result.
+  // Bound: a tool must not re-enter run() on the same runtime
+  // (it would wait for itself); use a separate runtime there.
+  let runQueue=Promise.resolve();
+  const run=text=>{
+    const p=runQueue.then(()=>runInner(text));
+    runQueue=p.then(()=>{},()=>{});
+    return p;
+  };
   return {run,
     snapshot:()=>({memory:Object.fromEntries(mem),
       links:Object.fromEntries([...links].map(([k,s])=>[k,[...s]]))}),
@@ -456,10 +514,26 @@ export const demoTools={
 // Detention-gated file tools: host registers them, paths cannot
 // escape the given directory. Language has no hands of its own.
 export function fileTools(dir){
+  const root=path.resolve(String(dir));
   const safe=name=>{
-    const file=path.join(dir,String(name));
-    if(!path.resolve(file).startsWith(path.resolve(dir)))
+    const file=path.resolve(root,String(name));
+    // Separator-boundary containment: a sibling sharing the root's
+    // name prefix (foo2 next to foo) is outside, not inside.
+    if(file!==root&&!file.startsWith(root+path.sep))
       throw new Error("path escapes file directory");
+    // Symlink law (same as pkg/host): the caller-chosen root may
+    // itself be a symlink, but no component below it may be one, so
+    // a planted link cannot redirect a read/write outside. Bound:
+    // check-then-open TOCTOU remains (Node has no openat2 here).
+    let cur=root;
+    try{cur=fs.realpathSync(root);}catch{return file;}
+    for(const part of path.relative(root,file).split(path.sep)){
+      if(!part)continue;
+      cur=path.join(cur,part);
+      let st;try{st=fs.lstatSync(cur);}catch{break;}
+      if(st.isSymbolicLink())
+        throw new Error("path escapes file directory");
+    }
     return file;
   };
   return {

@@ -1265,21 +1265,36 @@ export function investigate(opts){return createInvestigator(opts).run();}
 // and experiment families remain human-designed (honest bound); what is
 // autonomous here is the choice of where to look next, round by round,
 // updated from the loop's own coverage and findings.
+const plainObj=v=>v!==null&&typeof v==="object"&&!Array.isArray(v);
+const finiteNonNeg=(v,label)=>{if(typeof v!=="number"||!Number.isFinite(v)||v<0)
+  throw new Error(`coverageMap: ${label} must be a finite number >= 0`);return v;};
 export function coverageMap(prior=[]){
-  const reports=Array.isArray(prior)?prior:[prior];
+  if(plainObj(prior))prior=[prior];
+  if(!Array.isArray(prior))throw new Error("coverageMap: prior must be a report object or array of report objects");
   const map={};
   for(const inv of INVARIANTS)map[inv.id]={invariant:inv.id,domain:inv.domain,
     experiments:0,families:{},findings:0};
-  for(const rep of reports){
-    if(!rep||typeof rep!=="object")continue;
+  for(const rep of prior){
+    if(!plainObj(rep))throw new Error("coverageMap: each prior report must be a plain object");
+    if(rep.findings!==undefined&&!Array.isArray(rep.findings))
+      throw new Error("coverageMap: findings must be an array");
     const searched=rep.searchedSpace??rep.coverageAfter??rep;
+    if(!plainObj(searched))throw new Error("coverageMap: searchedSpace must be a plain object");
     for(const inv of INVARIANTS){
-      const s=searched?.[inv.id];if(!s)continue;
-      map[inv.id].experiments+=s.experiments??0;
+      const s=searched[inv.id];if(s===undefined)continue;
+      if(!plainObj(s))throw new Error(`coverageMap: ${inv.id} coverage must be a plain object`);
+      if(s.experiments!==undefined)
+        map[inv.id].experiments+=finiteNonNeg(s.experiments,`${inv.id}.experiments`);
+      if(s.families!==undefined&&!plainObj(s.families))
+        throw new Error(`coverageMap: ${inv.id}.families must be a plain object`);
       for(const[f,n]of Object.entries(s.families??{}))
-        map[inv.id].families[f]=(map[inv.id].families[f]??0)+n;
+        map[inv.id].families[f]=(map[inv.id].families[f]??0)+finiteNonNeg(n,`${inv.id}.families.${f}`);
+      if(s.findings!==undefined)finiteNonNeg(s.findings,`${inv.id}.findings`);
     }
-    for(const f of rep.findings??[])if(map[f.invariant])map[f.invariant].findings++;
+    for(const f of rep.findings??[]){
+      if(!plainObj(f))throw new Error("coverageMap: each finding must be a plain object");
+      if(map[f.invariant])map[f.invariant].findings++;
+    }
   }
   return map;
 }
@@ -1288,7 +1303,19 @@ export function coverageMap(prior=[]){
 // novelty for few families seen, exploitation bonus where findings already
 // appeared. Deterministic; seed only breaks exact ties.
 export function selectInvariant(coverage,seed=1){
+  if(!plainObj(coverage)||Object.keys(coverage).length===0)
+    throw new Error("selectInvariant: coverage must be a non-empty plain object");
+  if(typeof seed!=="number"||!Number.isFinite(seed))
+    throw new Error("selectInvariant: seed must be a finite number");
   const entries=Object.values(coverage);
+  for(const e of entries){
+    if(!plainObj(e)||typeof e.invariant!=="string")
+      throw new Error("selectInvariant: each coverage entry must name an invariant");
+    finiteNonNeg(e.experiments??0,`${e.invariant}.experiments`);
+    finiteNonNeg(e.findings??0,`${e.invariant}.findings`);
+    if(e.families!==undefined&&!plainObj(e.families))
+      throw new Error(`selectInvariant: ${e.invariant}.families must be a plain object`);
+  }
   const total=entries.reduce((a,e)=>a+e.experiments,0);
   const r=rng((seed^0x9e3779b9)>>>0);
   const scored=entries.map(e=>{

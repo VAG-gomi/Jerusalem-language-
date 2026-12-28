@@ -24,6 +24,33 @@ const encFn=display=>{const dot=display.indexOf(".");
   return dot<0?`jf_${display.length}_${display}`
     :`jm_${dot}_${display.slice(0,dot)}_${display.length-dot-1}_${display.slice(dot+1)}`;};
 const encField=(rec,f)=>`${enc(rec)}_${f.length}_${f}`;
+// A6: a FN whose body may fall through returns null in the
+// interpreter; null is outside the C int/bool subset, so reject
+// at compile time instead of emitting `return 0;`. Guaranteed
+// return = a RETURN, or WHEN/ELSE with both branches guaranteed.
+function guaranteedReturn(body){
+  const seq=(start,end)=>{
+    let i=start;
+    while(i<end){
+      const l=body[i];
+      if(l.head==="RETURN")return true;
+      if(l.head==="WHEN"||l.head==="LOOP"){
+        let depth=1,elseAt=-1,j=i+1;
+        for(;j<end;j++){
+          if(["WHEN","LOOP"].includes(body[j].head))depth++;
+          else if(body[j].head==="ELSE"&&depth===1)elseAt=j;
+          else if(body[j].head==="END"){depth--;if(!depth)break;}
+        }
+        if(l.head==="WHEN"&&elseAt>=0&&
+           seq(i+1,elseAt)&&seq(elseAt+1,j))return true;
+        i=j+1;continue;
+      }
+      i++;
+    }
+    return false;
+  };
+  return seq(0,body.length);
+}
 
 export function compileToC(text){
   const v=validate(text);
@@ -57,6 +84,8 @@ export function compileToC(text){
       if(depth)throw UNSUPPORTED("unclosed FN");
       if(!body.some(b=>b.head==="RETURN"))
         throw UNSUPPORTED(`FN ${display} without RETURN`);
+      if(!guaranteedReturn(body))
+        throw UNSUPPORTED(`FN ${display} may fall through and return null (outside C subset)`);
       if(fns.has(display))
         throw UNSUPPORTED(`redefining FN ${display} (later-wins is outside the C subset)`);
       fns.set(display,{cname:encFn(display),params:parts.slice(1),
@@ -149,8 +178,10 @@ export function compileToC(text){
     }
     // comparisons
     if(a.type!==b.type){
-      if(n.op==="==")return {type:"bool",code:"0"};
-      if(n.op==="!=")return {type:"bool",code:"1"};
+      // A7: mixed-type equality is constant, but operands must
+      // still be evaluated exactly once (side effects observable).
+      if(n.op==="==")return {type:"bool",code:`((void)(${a.code}),(void)(${b.code}),0)`};
+      if(n.op==="!=")return {type:"bool",code:`((void)(${a.code}),(void)(${b.code}),1)`};
       throw UNSUPPORTED(`comparison ${n.op} between ${a.type} and ${b.type}`);
     }
     return {type:"bool",code:`((${a.code}) ${n.op} (${b.code}))`};
@@ -217,7 +248,9 @@ export function compileToC(text){
       const args=n.args.map(a=>{const g=genNode(scope,a);needInt(g,name);return g.code;});
       if(name==="abs")return {type:"int",code:`__abs(${args[0]})`};
       if(name==="min"||name==="max")
-        return {type:"int",code:`((${args[0]})${name==="min"?"<":">"}(${args[1]})?(${args[0]}):(${args[1]}))`};
+        // A7: helper call evaluates each argument exactly once;
+        // a ternary duplicated the winning argument's code.
+        return {type:"int",code:`__${name}(${args[0]},${args[1]})`};
       return {type:"int",code:`(${args[0]})`}; // floor/ceil/round of int
     }
     if(["sqrt","pow","upper","lower","trim","tlen","contains","starts","ends",
@@ -256,6 +289,8 @@ export function compileToC(text){
           const gens=items.map(it=>genExpr(scope,it));
           const elem=gens.length?gens[0].type:"int";
           if(gens.some(g=>g.type!==elem))throw UNSUPPORTED("mixed-type list");
+          if(scope.vars.get(m[1])?.param)
+            throw UNSUPPORTED(`LIST ${m[1]} shadows a parameter`);
           declare(scope,m[1],{type:"list",elem});
           // Reassignment of a list variable is not supported in C subset
           // (fixed arrays); declare() above only type-checks.
@@ -271,10 +306,13 @@ export function compileToC(text){
             if(!fm)throw new Error(`RECORD field needs name: value, got ${part}`);
             const g=genExpr(scope,fm[2]);fields.set(fm[1],g.type);
             decls.push(`${encField(m[1],fm[1])} = ${g.code};`);}
-          const isNew=!scope.vars.get(m[1])?.declared;
+          if(scope.vars.get(m[1])?.param)
+            throw UNSUPPORTED(`RECORD ${m[1]} shadows a parameter`);
           declare(scope,m[1],{type:"record",fields});
-          if(isNew){scope.vars.get(m[1]).declared=true;
-            for(const f of fields.keys())out.push(`long long ${encField(m[1],f)} = 0;`);}
+          scope.vars.get(m[1]).declared=true;
+          // A8: field declarations are hoisted to the function top
+          // (hoistedDecls), so redeclaration with new fields and
+          // records first assigned inside a block emit valid C.
           out.push(...decls);break;}
         case "SETAT":{const parts=splitTop(l.frame);
           const info=lookup(scope,parts[0].trim());
@@ -362,15 +400,22 @@ export function compileToC(text){
   // FN locals are declared once at function top (assigned tracking above
   // still rejects read-before-assignment).
   function hoistedDecls(body,scope){
-    const names=new Map();
+    const names=new Map(),fieldDecls=new Set();
     for(const l of body){
       let m;
       if(l.head==="SET"&&(m=l.frame.match(/^([a-z][a-z0-9_]*)\s*=/)))names.set(m[1],1);
       if(l.head==="LOOP"&&(m=l.frame.match(/^([a-z][a-z0-9_]*)\s+from\s+/)))names.set(m[1],1);
+      if(l.head==="RECORD"&&(m=l.frame.match(/^([a-z][a-z0-9_]*)(?:\s*:\s*[A-Z][A-Za-z0-9_]*)?\s*=\s*(.*)$/s))){
+        for(const part of m[2].trim()?splitTop(m[2]):[]){
+          const fm=part.match(/^([A-Za-z_][A-Za-z0-9_]*)\s*:/);
+          if(fm)fieldDecls.add(encField(m[1],fm[1]));
+        }
+      }
     }
-    return [...names.keys()]
+    return [...[...names.keys()]
       .filter(n=>!scope.vars.get(n)?.param)
-      .map(n=>`long long ${enc(n)} = 0;`);
+      .map(n=>`long long ${enc(n)} = 0;`),
+      ...[...fieldDecls].map(n=>`long long ${n} = 0;`)];
   }
 
   const fnDefs=[];
@@ -415,10 +460,12 @@ static long long __attribute__((unused)) __abs(long long a){if(a==LLONG_MIN)retu
 static long long __attribute__((unused)) __mod(long long a,long long b){if(b==0)return __fail("modulo by zero");if(a==LLONG_MIN&&b==-1)return 0;return a%b;}
 static long long __attribute__((unused)) __get(long long *a,long long len,long long i){if(i<0||i>=len){fprintf(stderr,"index %lld out of bounds len %lld\\n",i,len);exit(1);}return a[i];}
 static void __attribute__((unused)) __setat(long long *a,long long len,long long i,long long v){if(i<0||i>=len){fprintf(stderr,"index %lld out of bounds len %lld\\n",i,len);exit(1);}a[i]=v;}
+static long long __attribute__((unused)) __min(long long a,long long b){return a<b?a:b;}
+static long long __attribute__((unused)) __max(long long a,long long b){return a>b?a:b;}
 static long long __attribute__((unused)) __sum(long long *a,long long len){long long s=0;for(long long i=0;i<len;i++)s=__add(s,a[i]);return s;}
 `;
   const protos=fnDefs.map(({fn,params})=>`static long long ${fn.cname}(${params});`).join("\n");
   const defs=fnDefs.map(({fn,params,bodyLines,decls})=>
-    `static long long ${fn.cname}(${params}){\n${[...decls,...bodyLines].join("\n")}\nreturn 0;\n}`).join("\n");
+    `static long long ${fn.cname}(${params}){\n${[...decls,...bodyLines].join("\n")}\nreturn __fail("FN returned no value (null outside C subset)");\n}`).join("\n");
   return `${helpers}${protos}\n${defs}\nint main(void){\n${[...mainDecls,...mainLines].join("\n")}\nreturn 0;\n}\n`;
 }

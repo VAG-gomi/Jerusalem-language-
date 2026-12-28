@@ -1,6 +1,23 @@
 # Changelog
 
 ## Unreleased
+Upgraded Council hunt3 repairs (26 REAL + 18 EDGE, controls PASS):
+core string-coercion/canonical display (no host source leak), 1e999,
+circular trace, browser parens, C fallthrough/arg-eval/redeclare,
+import symlink+cache, checkTypes AST, traceMode/caps validation,
+coverage validation, concurrent-run serialisation, fast/selfhost
+depth cap 1000; fileTools symlink/sibling escape, renderUi
+rel/textOf, async routes, empty auth fail-open, listen reject,
+account TTL, publish self-verify, diamond-linear install (shared
+stubs), canonical manifest signing, shop label law, ML label
+identity, FileDb JSON law, MCP line bound; compact round-trip
+unambiguous, head lists derived, doctor async + CLI exit, formatter
+comments, linter scopes, LSP ranges, binary corruption, REPL
+REPORT head, CLI import-dir, tutorial, std pi, install.sh, exports
+subpaths. Rerun seeds 101/102/103 budget 960: 2,880 experiments,
+0 findings. Tests 277/277. Bounds: strong autonomy/production
+UNKNOWN; doctor() is now async; install shared-dep stubs; shop
+needs both labels.
 Council bug hunt round 2 repairs (26 groups): selfhost expression
 parser (no host passthrough), browser canonical gate, single namespace
 + strict operators/numbers/arity/indices, MODULE/FN scoping, C name

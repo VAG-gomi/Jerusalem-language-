@@ -36,12 +36,28 @@ const majority=(y,classes)=>{
 // silently overwrite each other. Colliding labels get typed keys
 // ("number:1" / "string:1"); non-colliding labels keep plain keys, so
 // predictProba(...).high and friends are unchanged.
-const labelKey=(classes,i)=>classes.some((d,j)=>j!==i&&
-  String(d)===String(classes[i]))
-  ?`${typeof classes[i]}:${String(classes[i])}`:String(classes[i]);
+const labelKeys=classes=>{
+  // Round-2 scheme first (plain, typed on String collision), then
+  // escalate any still-colliding keys: a literal "number:1" label
+  // must not overwrite numeric 1's typed key. Escalation prefixes
+  // the type and JSON-quotes the old key, so distinct labels in a
+  // collision group always separate and keys only grow until they
+  // cannot equal any remaining plain label. Ordinary and round-2
+  // keys (high, number:1/string:1) are unchanged.
+  const keys=classes.map((c,i)=>classes.some((d,j)=>j!==i&&
+    String(d)===String(c))?`${typeof c}:${String(c)}`:String(c));
+  for(;;){
+    const seen=new Map(),dup=new Set();
+    keys.forEach((k,i)=>{if(seen.has(k)){dup.add(seen.get(k));dup.add(i);}
+      else seen.set(k,i);});
+    if(!dup.size)return keys;
+    for(const i of dup)
+      keys[i]=`${typeof classes[i]}:${JSON.stringify(keys[i])}`;
+  }
+};
 const probaObj=(classes,counts)=>{
-  const total=counts.reduce((a,b)=>a+b,0)||1;
-  return Object.fromEntries(classes.map((c,i)=>[labelKey(classes,i),
+  const total=counts.reduce((a,b)=>a+b,0)||1,keys=labelKeys(classes);
+  return Object.fromEntries(classes.map((c,i)=>[keys[i],
     counts[i]/total]));};
 // Unknown options fail closed: a typo'd option (learninRate, tree) must
 // not be silently ignored while the caller believes it took effect.
@@ -277,12 +293,13 @@ export function evaluateClassifier(yTrue,yPred){
   yTrue.forEach((t,i)=>matrix[idx.get(t)][idx.get(yPred[i])]++);
   // Typed keys on stringify-collision (1 vs "1"); fromEntries so a
   // "__proto__" label is an own property, not a prototype mutation.
+  const keys=labelKeys(labels);
   const perClassEntries=labels.map((label,i)=>{
     const tp=matrix[i][i];
     const fp=matrix.reduce((a,row)=>a+row[i],0)-tp;
     const fn=matrix[i].reduce((a,v)=>a+v,0)-tp;
     const precision=tp+fp?tp/(tp+fp):0,recall=tp+fn?tp/(tp+fn):0;
-    return [labelKey(labels,i),{precision,recall,
+    return [keys[i],{precision,recall,
       f1:precision+recall?2*precision*recall/(precision+recall):0,
       support:matrix[i].reduce((a,v)=>a+v,0)}];});
   return {accuracy:yTrue.reduce((a,t,i)=>a+(t===yPred[i]?1:0),0)/yTrue.length,
