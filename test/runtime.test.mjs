@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
-import {createRuntime,verifyTrace,demoTools} from "../src/index.mjs";
+import {createRuntime,verifyTrace,demoTools,classifyTool} from "../src/index.mjs";
 const prog=readFileSync(new URL("../examples/runtime.agent",import.meta.url),"utf8");
 const wrap=body=>`ASL [creator: test]\nGOAL [test]\nHOLD [delete, spend, send]\n${body}\nREPORT [ledger, proof]`;
 test("runtime executes registered tools, proof verifies",async()=>{
@@ -51,7 +51,7 @@ test("LINK memory updates together",async()=>{
   assert.equal(r.memory.a,"two"); assert.equal(r.memory.b,"two");
 });
 test("DELEGATE calls registered delegate only",async()=>{
-  const r=await createRuntime({delegates:{helper:args=>"helped "+args[0]}}).run(wrap(
+  const r=await createRuntime({delegates:{helper:classifyTool(args=>"helped "+args[0],["delegate"])}}).run(wrap(
     "DELEGATE [helper: task]\nVERIFY [last == helped task]"));
   assert.equal(r.status,"DONE");
 });
@@ -64,7 +64,7 @@ test("snapshot and restore memory",async()=>{
   assert.equal(r.memory.k,"v");
 });
 test("tool error is FAIL with trace, not crash",async()=>{
-  const r=await createRuntime({tools:{boom:()=>{throw new Error("kaboom");}}})
+  const r=await createRuntime({tools:{boom:classifyTool(()=>{throw new Error("kaboom");},["compute"])}})
     .run(wrap("ACT [boom: x]\nVERIFY [last == x]"));
   assert.equal(r.status,"FAIL"); assert.match(r.reason,/kaboom/); assert.equal(r.traceValid,true);
 });
@@ -79,7 +79,7 @@ test("defect hunt: LINK is transitive",async()=>{
   assert.deepEqual([r.memory.a,r.memory.b,r.memory.c],["two","two","two"]);
 });
 test("defect hunt: hanging tool times out, FAIL not freeze",async()=>{
-  const r=await createRuntime({tools:{hang:()=>new Promise(()=>{})},timeoutMs:30})
+  const r=await createRuntime({tools:{hang:classifyTool(()=>new Promise(()=>{}),["compute"])},timeoutMs:30})
     .run(wrap("ACT [hang: x]\nVERIFY [last == x]"));
   assert.equal(r.status,"FAIL"); assert.match(r.reason,/timeout/);
 });

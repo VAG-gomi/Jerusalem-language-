@@ -60,8 +60,14 @@ External source may ASK, never ACT or DELEGATE.
 HOLD [delete, spend, send] detains by word, synonym and stem:
 remove/unlink/rm/wipe/purge count as delete, publish/upload/share
 as send, pay/transfer/wire/charge as spend, leak/disclose as reveal.
-Capability detention: tools may declare capabilities, HOLD detains
-by capability regardless of tool name. Only registered tools run.
+Capability detention (EXAM-003): enforcement at the execution boundary
+is canonical capability, not name vocabulary. Hosts must classify tools
+(classifyTool(fn,["compute"]) or {capabilities:[...],run:fn}; MCP via
+mcpToolsAsRuntime capabilities map). Unclassified tools are detained by
+default under HOLD, so unseen synonyms/compounds cannot execute; held
+capabilities detain regardless of tool name. Compound names
+(send-money, sendMoney) are split as defence in depth. Only registered,
+classified tools run.
 Unregistered tool fails closed. Tool timeout default 5000ms.
 ASK returns WAITING, nothing acts after. STOP halts.
 DELEGATE result requires VERIFY, same as ACT.

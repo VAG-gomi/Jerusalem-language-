@@ -1,5 +1,5 @@
 import {createHash} from "node:crypto";
-import {validate,stem} from "./validator.mjs";
+import {validate,stem,splitWords} from "./validator.mjs";
 import {parse} from "./parser.mjs";
 import fs from "node:fs";import path from "node:path";
 import {BUILTINS} from "./builtins.mjs";
@@ -255,16 +255,23 @@ export function createRuntime({tools={},delegates={},memory={},timeoutMs=5000,
             record(l,null);pc++;continue;
           }
           if(l.head==="ACT"||l.head==="DELEGATE"){
-            const m=l.frame.match(/^([a-z][a-z0-9_-]*)\s*:\s*(.*)$/);
+            const m=l.frame.match(/^([A-Za-z][A-Za-z0-9_-]*)\s*:\s*(.*)$/);
             if(!m)throw new Error(`${l.head} needs tool form [name: args]`);
             const [,name,argText]=m;
-            if(v.held.includes(stem(name)))throw new Error(`detention: tool ${name} is held`);
+            // EXAM-003 G-01/G-02: enforcement at the execution boundary is
+            // canonical capability, not name vocabulary. Name tokens
+            // (compounds split) are defence in depth; the decisive check
+            // is the host-declared capability classification. A tool with
+            // no classification is detained by default while HOLD is
+            // present, so unseen synonyms/compounds cannot execute.
+            const nameBad=splitWords(name).filter(w=>v.held.includes(stem(w)));
+            if(nameBad.length)throw new Error(`detention: tool ${name} is held`);
             const entry=l.head==="ACT"?tools[name]:delegates[name];
             if(!entry)throw new Error(`unregistered ${l.head==="ACT"?"tool":"delegate"} ${name}`);
-            // Capability detention (exam finding C): a tool may declare
-            // capabilities; HOLD detains by capability, not only by name.
-            const caps=entry.capabilities||[];
-            const badCap=caps.filter(c=>v.held.includes(stem(c)));
+            const caps=entry.capabilities;
+            if(v.held.length&&(!Array.isArray(caps)||caps.some(c=>typeof c!=="string")))
+              throw new Error(`detention: tool ${name} has no capability classification; unclassified tools are detained under HOLD (declare capabilities, e.g. ["compute"])`);
+            const badCap=(caps||[]).filter(c=>splitWords(c).some(w=>v.held.includes(stem(w))));
             if(badCap.length)throw new Error(`detention: tool ${name} capability ${badCap.join(",")} is held`);
             const fn=typeof entry==="function"?entry:entry.run;
             const args=argText?argText.split(",").map(x=>x.trim()):[];
@@ -357,11 +364,20 @@ export function createRuntime({tools={},delegates={},memory={},timeoutMs=5000,
     restore:snap=>{mem.clear();Object.entries(snap.memory||{}).forEach(([k,v])=>mem.set(k,v));
       links.clear();Object.entries(snap.links||{}).forEach(([k,arr])=>links.set(k,new Set(arr)));}};
 }
+// Explicit capability classification for host tools. Plain functions are
+// unclassified and detained under HOLD; classify(fn,["compute"]) or
+// {capabilities:["compute"],run:fn} declares the canonical capability.
+export function classifyTool(fn,capabilities){
+  if(typeof fn!=="function")throw new Error("classifyTool needs a function");
+  if(!Array.isArray(capabilities)||capabilities.some(c=>typeof c!=="string"))
+    throw new Error("classifyTool needs capabilities: string[]");
+  fn.capabilities=[...capabilities];return fn;
+}
 export const demoTools={
-  echo:args=>args.join(", "),
-  add:args=>args.reduce((a,x)=>a+Number(x),0),
-  upper:args=>args.join(" ").toUpperCase(),
-  count:args=>args.join(" ").length,
+  echo:classifyTool(args=>args.join(", "),["compute"]),
+  add:classifyTool(args=>args.reduce((a,x)=>a+Number(x),0),["compute"]),
+  upper:classifyTool(args=>args.join(" ").toUpperCase(),["compute"]),
+  count:classifyTool(args=>args.join(" ").length,["compute"]),
 };
 
 // Detention-gated file tools: host registers them, paths cannot
@@ -374,13 +390,13 @@ export function fileTools(dir){
     return file;
   };
   return {
-    readfile:args=>fs.readFileSync(safe(args[0]),"utf8"),
-    writefile:args=>{fs.mkdirSync(dir,{recursive:true});
-      fs.writeFileSync(safe(args[0]),args.slice(1).join(" "));return "written";},
-    listfiles:()=>fs.existsSync(dir)?fs.readdirSync(dir).join(","):"",
+    readfile:classifyTool(args=>fs.readFileSync(safe(args[0]),"utf8"),["read"]),
+    writefile:classifyTool(args=>{fs.mkdirSync(dir,{recursive:true});
+      fs.writeFileSync(safe(args[0]),args.slice(1).join(" "));return "written";},["write"]),
+    listfiles:classifyTool(()=>fs.existsSync(dir)?fs.readdirSync(dir).join(","):"",["read"]),
   };
 }
 export function clockTools(now=()=>new Date()){
-  return {today:()=>now().toISOString().slice(0,10),
-          nowms:()=>now().getTime()};
+  return {today:classifyTool(()=>now().toISOString().slice(0,10),["read"]),
+          nowms:classifyTool(()=>now().getTime(),["read"])};
 }

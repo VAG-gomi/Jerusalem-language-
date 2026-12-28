@@ -18,7 +18,7 @@ test("MCP bridge: real subprocess, list and call tools",async()=>{
 test("MCP tools run inside language ACT, allowlist enforced",async()=>{
   const client=await connectMcpServer(process.execPath,[serverPath]);
   try{
-    const tools=await mcpToolsAsRuntime(client,{allow:["add_numbers"]});
+    const tools=await mcpToolsAsRuntime(client,{allow:["add_numbers"],capabilities:{add_numbers:["compute"]}});
     assert.deepEqual(Object.keys(tools),["add_numbers"]);
     const r=await createRuntime({tools}).run(wrap("ACT [add_numbers: 20, 22]\nVERIFY [last == 42]"));
     assert.equal(r.status,"DONE"); assert.equal(r.results[0].result,42);

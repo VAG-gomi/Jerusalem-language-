@@ -1,7 +1,15 @@
 import {parse} from "./parser.mjs";
 import {SOURCES} from "./grammar.mjs";
 // Fail-closed gate: invalid never passes. Order is grammar.
-const words = s => s.toLowerCase().match(/[a-z][a-z-]*/g) || [];
+// EXAM-003 G-01: split compounds (hyphen/underscore/camelCase/digit
+// boundaries) so send-money, sendMoney, delete_file cannot hide a held
+// token inside one word. This is defence in depth only: the runtime
+// capability check is the enforcement boundary (G-02).
+export const splitWords = s => String(s)
+  .replace(/([a-z0-9])([A-Z])/g,"$1 $2")
+  .replace(/([A-Z]+)([A-Z][a-z])/g,"$1 $2")
+  .toLowerCase().match(/[a-z]+/g) || [];
+const words = splitWords;
 // Defect hunt 2026-12-27: deleting/remove/publish bypassed exact-word HOLD.
 // EXAM-001 F-04: purchase/notify/drop/forward bypassed semantic HOLD classes.
 // Detention is by semantic class, not only by the exact held word.
@@ -16,7 +24,13 @@ const SYN={remove:"delete",erase:"delete",wipe:"delete",destroy:"delete",
   pay:"spend",buy:"spend",transfer:"spend",wire:"spend",charge:"spend",
   purchase:"spend",checkout:"spend",debit:"spend",withdraw:"spend",
   remit:"spend",disburse:"spend",procure:"spend",
-  reveal:"reveal",leak:"reveal",disclose:"reveal",expose:"reveal"};
+  reveal:"reveal",leak:"reveal",disclose:"reveal",expose:"reveal",
+  annihilate:"delete",incinerate:"delete",liquidate:"delete",vaporize:"delete",
+  exterminate:"delete",erase2:"delete",
+  exfiltrate:"send",courier:"send",relay:"send",ping:"send",sent:"send",
+  settle:"spend",invoice:"spend",reimburse:"spend",donate:"spend",
+  acquire:"spend",sell:"spend",trade:"spend",spent:"spend",bought:"spend",
+  sold:"spend",paid:"spend",order:"spend"};
 export const stem=w=>{
   w=String(w).toLowerCase();
   if(SYN[w])return SYN[w].replace(/e$/,"");

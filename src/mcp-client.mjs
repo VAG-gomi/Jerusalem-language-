@@ -32,13 +32,16 @@ export async function connectMcpServer(command,args=[],{timeoutMs=10000}={}){
 }
 // Convert allowlisted MCP tools into runtime tools. Positional ACT args map
 // onto inputSchema properties in order; numbers coerced when schema says so.
-export async function mcpToolsAsRuntime(client,{allow=null}={}){
+// MCP tools are unclassified by default and detained under HOLD; the host
+// must declare canonical capabilities per tool, e.g.
+// mcpToolsAsRuntime(client,{allow:["add_numbers"],capabilities:{add_numbers:["compute"]}})
+export async function mcpToolsAsRuntime(client,{allow=null,capabilities={}}={}){
   const tools=await client.listTools();
   const out={};
   for(const t of tools){
     if(allow&&!allow.includes(t.name))continue;
     const props=Object.entries(t.inputSchema?.properties||{});
-    out[t.name]=async(args)=>{
+    const fn=async(args)=>{
       const obj={};
       props.forEach(([key,schema],i)=>{
         let v=args[i];
@@ -52,6 +55,8 @@ export async function mcpToolsAsRuntime(client,{allow=null}={}){
       const num=Number(text);
       return text.trim()!==""&&Number.isFinite(num)?num:text;
     };
+    if(Array.isArray(capabilities[t.name]))fn.capabilities=[...capabilities[t.name]];
+    out[t.name]=fn;
   }
   return out;
 }
