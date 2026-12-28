@@ -1,6 +1,7 @@
 # Changelog
 
-## Unreleased — Eve-like Levels hunt fixes (post-v0.50)
+## v0.51.0 — 2026-12-28
+Eve-like Levels hunt fixes (post-v0.50).
 Levels Safety/Scale/Concurrency/Ecosystem bars all passed on clean
 npm 0.50.0; adversarial hunt confirmed and fixed: interpreter
 unbounded recursion OOM-aborted the host before the step cap

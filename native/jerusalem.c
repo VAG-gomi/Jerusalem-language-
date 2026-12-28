@@ -3564,7 +3564,7 @@ static int run_compile_mode(const char *text) {
 }
 
 #ifndef JERUSALEM_VERSION
-#define JERUSALEM_VERSION "0.50.0"
+#define JERUSALEM_VERSION "0.51.0"
 #endif
 static const char *USAGE =
   "jerusalem-native [--run] <program-file> [--import-dir <dir>] "
