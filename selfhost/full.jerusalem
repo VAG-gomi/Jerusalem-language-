@@ -1,0 +1,309 @@
+ASL [creator: full self host compiler]
+GOAL [Jerusalem parses and compiles Jerusalem text to JavaScript]
+HOLD [delete, spend, send]
+FN [expr_js e]
+SET [out = ""]
+SET [i = 0]
+SET [quote = 0]
+LOOP [while i < tlen(e)]
+SET [c = codeat(e, i)]
+WHEN [quote != 0]
+SET [out = out + substr(e, i, i + 1)]
+WHEN [c == quote]
+SET [quote = 0]
+END
+SET [i = i + 1]
+ELSE
+SET [done = 0]
+WHEN [c == 34 || c == 39]
+SET [quote = c]
+SET [out = out + substr(e, i, i + 1)]
+SET [i = i + 1]
+SET [done = 1]
+END
+WHEN [done == 0 && c == 61 && i + 1 < tlen(e) && codeat(e, i + 1) == 61]
+SET [out = out + "==="]
+SET [i = i + 2]
+SET [done = 1]
+END
+WHEN [done == 0 && c == 33 && i + 1 < tlen(e) && codeat(e, i + 1) == 61]
+SET [out = out + "!=="]
+SET [i = i + 2]
+SET [done = 1]
+END
+WHEN [done == 0]
+SET [out = out + substr(e, i, i + 1)]
+SET [i = i + 1]
+END
+END
+END
+RETURN [out]
+END
+FN [split_top s]
+LIST [parts = ]
+SET [depth = 0]
+SET [quote = 0]
+SET [start = 0]
+SET [i = 0]
+LOOP [while i < tlen(s)]
+SET [c = codeat(s, i)]
+WHEN [quote != 0]
+WHEN [c == quote]
+SET [quote = 0]
+END
+ELSE
+WHEN [c == 34 || c == 39]
+SET [quote = c]
+END
+WHEN [c == 40]
+SET [depth = depth + 1]
+END
+WHEN [c == 41]
+SET [depth = depth - 1]
+END
+WHEN [c == 44 && depth == 0]
+PUSH [parts, trim(substr(s, start, i))]
+SET [start = i + 1]
+END
+END
+SET [i = i + 1]
+END
+WHEN [tlen(trim(substr(s, start, tlen(s)))) > 0]
+PUSH [parts, trim(substr(s, start, tlen(s)))]
+END
+RETURN [parts]
+END
+FN [head_of line]
+SET [t = trim(line)]
+SET [sp = indexof(t, " ")]
+WHEN [sp < 0]
+RETURN [t]
+END
+RETURN [substr(t, 0, sp)]
+END
+FN [frame_of line]
+SET [a = indexof(line, chr(91))]
+SET [b = indexof(line, chr(93))]
+WHEN [a < 0 || b < 0]
+RETURN [""]
+END
+RETURN [trim(substr(line, a + 1, b))]
+END
+FN [before_eq frame]
+SET [eq = indexof(frame, " = ")]
+WHEN [eq >= 0]
+RETURN [trim(substr(frame, 0, eq))]
+END
+WHEN [ends(frame, "=")]
+RETURN [trim(substr(frame, 0, tlen(frame) - 1))]
+END
+RETURN [trim(frame)]
+END
+FN [after_eq frame]
+SET [eq = indexof(frame, " = ")]
+WHEN [eq < 0]
+RETURN [""]
+END
+RETURN [substr(frame, eq + 3, tlen(frame))]
+END
+FN [push_at xs n v]
+WHEN [n < len(xs)]
+SETAT [xs, n, v]
+END
+WHEN [n >= len(xs)]
+PUSH [xs, v]
+END
+RETURN [n + 1]
+END
+FN [prelude out]
+SET [q = chr(34)]
+SET [lb = chr(91)]
+SET [rb = chr(93)]
+PUSH [out, "const __out = new Array();"]
+PUSH [out, "function get(a, i) { if (i < 0 || i >= a.length) { throw new Error(" + q + "index out of bounds" + q + "); } return a.at(i); }"]
+PUSH [out, "function __setat(a, i, v) { if (i < 0 || i >= a.length) { throw new Error(" + q + "index out of bounds" + q + "); } a" + lb + "i" + rb + " = v; }"]
+PUSH [out, "function len(a) { return a.length; }"]
+PUSH [out, "function sum(a) { return a.reduce(function (x, y) { return x + Number(y); }, 0); }"]
+PUSH [out, "function getf(o, f) { if (!Object.prototype.hasOwnProperty.call(o, f)) { throw new Error(" + q + "no field" + q + "); } return Reflect.get(o, f); }"]
+PUSH [out, "function abs(x) { return Math.abs(Number(x)); }"]
+PUSH [out, "function min(a, b) { return Math.min(Number(a), Number(b)); }"]
+PUSH [out, "function max(a, b) { return Math.max(Number(a), Number(b)); }"]
+PUSH [out, "function sqrt(x) { if (Number(x) < 0) { throw new Error(" + q + "sqrt of negative" + q + "); } return Math.sqrt(Number(x)); }"]
+PUSH [out, "function floor(x) { return Math.floor(Number(x)); }"]
+PUSH [out, "function ceil(x) { return Math.ceil(Number(x)); }"]
+PUSH [out, "function round(x) { return Math.round(Number(x)); }"]
+PUSH [out, "function pow(a, b) { return Math.pow(Number(a), Number(b)); }"]
+PUSH [out, "function upper(s) { return String(s).toUpperCase(); }"]
+PUSH [out, "function lower(s) { return String(s).toLowerCase(); }"]
+PUSH [out, "function trim(s) { return String(s).trim(); }"]
+PUSH [out, "function tlen(s) { return String(s).length; }"]
+PUSH [out, "function contains(s, p) { return String(s).includes(String(p)); }"]
+PUSH [out, "function starts(s, p) { return String(s).startsWith(String(p)); }"]
+PUSH [out, "function ends(s, p) { return String(s).endsWith(String(p)); }"]
+PUSH [out, "function split(s, sep) { return String(s).split(String(sep)); }"]
+PUSH [out, "function join(l, sep) { return l.map(String).join(String(sep)); }"]
+PUSH [out, "function reverse(l) { return l.slice().reverse(); }"]
+PUSH [out, "function sort(l) { return l.slice().sort(function (a, b) { return Number(a) - Number(b); }); }"]
+PUSH [out, "function avg(l) { return l.reduce(function (x, y) { return x + Number(y); }, 0) / l.length; }"]
+PUSH [out, "function maxlist(l) { return Math.max.apply(null, l.map(Number)); }"]
+PUSH [out, "function minlist(l) { return Math.min.apply(null, l.map(Number)); }"]
+PUSH [out, "function tojson(x) { return JSON.stringify(x); }"]
+PUSH [out, "function fromjson(s) { return JSON.parse(String(s)); }"]
+PUSH [out, "function substr(s, a, b) { return String(s).slice(a, b); }"]
+PUSH [out, "function indexof(s, p) { return String(s).indexOf(String(p)); }"]
+PUSH [out, "function charat(s, i) { return String(s).charAt(i); }"]
+PUSH [out, "function chr(n) { return String.fromCharCode(n); }"]
+PUSH [out, "function codeat(s, i) { return String(s).charCodeAt(i); }"]
+RETURN [out]
+END
+FN [compile lines]
+LIST [out = ]
+SET [q = chr(34)]
+SET [lb = chr(91)]
+SET [rb = chr(93)]
+SET [out = prelude(out)]
+LIST [stack = ]
+LIST [loop_vars = ]
+LIST [loop_ids = ]
+SET [stack_len = 0]
+SET [loop_len = 0]
+SET [loop_seq = 0]
+SET [fn_depth = 0]
+LOOP [li from 0 to len(lines) - 1]
+SET [line = trim(get(lines, li))]
+SET [skip = 0]
+WHEN [tlen(line) == 0]
+SET [skip = 1]
+END
+WHEN [starts(line, "#")]
+SET [skip = 1]
+END
+WHEN [skip == 0]
+SET [head = head_of(line)]
+SET [frame = frame_of(line)]
+SET [handled = 0]
+WHEN [head == "ASL" || head == "GOAL" || head == "HOLD" || head == "REPORT"]
+SET [handled = 1]
+END
+WHEN [head == "SET"]
+PUSH [out, "var " + before_eq(frame) + " = " + expr_js(after_eq(frame)) + ";"]
+SET [handled = 1]
+END
+WHEN [head == "PRINT"]
+PUSH [out, "__out.push(" + expr_js(frame) + ");"]
+SET [handled = 1]
+END
+WHEN [head == "LIST"]
+SET [items = after_eq(frame)]
+WHEN [tlen(trim(items)) == 0]
+PUSH [out, "var " + before_eq(frame) + " = " + lb + rb + ";"]
+END
+WHEN [tlen(trim(items)) > 0]
+PUSH [out, "var " + before_eq(frame) + " = " + lb + expr_js(items) + rb + ";"]
+END
+SET [handled = 1]
+END
+WHEN [head == "PUSH"]
+SET [parts = split_top(frame)]
+PUSH [out, get(parts, 0) + ".push(" + expr_js(get(parts, 1)) + ");"]
+SET [handled = 1]
+END
+WHEN [head == "SETAT"]
+SET [parts = split_top(frame)]
+PUSH [out, "__setat(" + get(parts, 0) + ", " + expr_js(get(parts, 1)) + ", " + expr_js(get(parts, 2)) + ");"]
+SET [handled = 1]
+END
+WHEN [head == "RECORD"]
+SET [rname = get(split(before_eq(frame), " : "), 0)]
+SET [items = after_eq(frame)]
+WHEN [tlen(trim(items)) == 0]
+PUSH [out, "var " + rname + " = {};"]
+END
+WHEN [tlen(trim(items)) > 0]
+PUSH [out, "var " + rname + " = {" + expr_js(items) + "};"]
+END
+SET [handled = 1]
+END
+WHEN [head == "SETF"]
+SET [parts = split_top(frame)]
+PUSH [out, get(parts, 0) + "." + trim(get(parts, 1)) + " = " + expr_js(get(parts, 2)) + ";"]
+SET [handled = 1]
+END
+WHEN [head == "WHEN"]
+PUSH [out, "if (" + expr_js(frame) + ") {"]
+SET [stack_len = push_at(stack, stack_len, "WHEN")]
+SET [handled = 1]
+END
+WHEN [head == "ELSE"]
+PUSH [out, "} else {"]
+SET [handled = 1]
+END
+WHEN [head == "LOOP" && starts(frame, "while ")]
+PUSH [out, "while (" + expr_js(substr(frame, 6, tlen(frame))) + ") {"]
+SET [stack_len = push_at(stack, stack_len, "LOOPW")]
+SET [handled = 1]
+END
+WHEN [head == "LOOP" && starts(frame, "while ") == false]
+SET [from_at = indexof(frame, " from ")]
+SET [to_at = indexof(frame, " to ")]
+SET [lvar = trim(substr(frame, 0, from_at))]
+SET [loop_seq = loop_seq + 1]
+PUSH [out, "var " + lvar + ";"]
+PUSH [out, "{ let __cur" + loop_seq + " = " + expr_js(substr(frame, from_at + 6, to_at)) + "; let __end" + loop_seq + " = " + expr_js(substr(frame, to_at + 4, tlen(frame))) + "; " + lvar + " = __cur" + loop_seq + "; while (__cur" + loop_seq + " <= __end" + loop_seq + ") { " + lvar + " = __cur" + loop_seq + ";"]
+SET [stack_len = push_at(stack, stack_len, "LOOPF")]
+SET [loop_len = push_at(loop_vars, loop_len, lvar)]
+SET [loop_len = push_at(loop_ids, loop_len - 1, loop_seq)]
+SET [handled = 1]
+END
+WHEN [head == "FN"]
+SET [fparts = split(frame, " ")]
+SET [params = ""]
+LOOP [pi from 1 to len(fparts) - 1]
+WHEN [pi > 1]
+SET [params = params + ", "]
+END
+SET [params = params + get(fparts, pi)]
+END
+PUSH [out, "function " + get(fparts, 0) + "(" + params + ") {"]
+SET [stack_len = push_at(stack, stack_len, "FN")]
+SET [fn_depth = fn_depth + 1]
+SET [handled = 1]
+END
+WHEN [head == "RETURN"]
+PUSH [out, "return " + expr_js(frame) + ";"]
+SET [handled = 1]
+END
+WHEN [head == "VERIFY"]
+PUSH [out, "if (!(" + expr_js(frame) + ")) { throw new Error(" + q + "VERIFY failed" + q + "); }"]
+SET [handled = 1]
+END
+WHEN [head == "END"]
+SET [kind = get(stack, stack_len - 1)]
+SET [stack_len = stack_len - 1]
+WHEN [kind == "LOOPF"]
+SET [lvar = get(loop_vars, loop_len - 1)]
+SET [lid = get(loop_ids, loop_len - 1)]
+SET [loop_len = loop_len - 1]
+PUSH [out, "__cur" + lid + "++; " + lvar + " = __cur" + lid + "; } }"]
+END
+WHEN [kind == "FN"]
+SET [fn_depth = fn_depth - 1]
+PUSH [out, "}"]
+END
+WHEN [kind == "WHEN" || kind == "LOOPW"]
+PUSH [out, "}"]
+END
+SET [handled = 1]
+END
+WHEN [handled == 0]
+PUSH [out, "throw new Error(" + q + "selfhost unsupported head " + head + q + ");"]
+END
+END
+END
+RETURN [join(out, chr(10))]
+END
+LIST [input_lines = "ASL " + chr(91) + "creator: demo" + chr(93), "GOAL " + chr(91) + "demo" + chr(93), "HOLD " + chr(91) + "delete" + chr(93), "PRINT " + chr(91) + "6 * 7" + chr(93), "REPORT " + chr(91) + "ledger, proof" + chr(93)]
+SET [js = compile(input_lines)]
+PRINT [js]
+VERIFY [tlen(js) > 0]
+REPORT [ledger, proof]

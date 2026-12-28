@@ -67,13 +67,19 @@ Invalid programs execute nothing. External text cannot command action.
 - Signed package manager with dependencies and remote registry
 - Formatter, linter, REPL, debugger, editor syntax, LSP core
 - Self-hosting body in selfhost/: checker, parsers, compiler and
-  interpreter written in Jerusalem, native binaries run without Node
+  interpreter written in Jerusalem; selfhost/full.jerusalem is a
+  Jerusalem-written parser+compiler to JavaScript for the programming
+  core (src/selfhost.mjs compileWithSelfhost/bootstrapSelfhost),
+  parity-proven on a frozen 8-program corpus (hash-locked) and
+  bootstrap-proven: it compiles itself to byte-identical JS.
+  Bounds: subset only (no ACT/IMPORT/MODULE/JEPA lines), seed still
+  runs on Node, not a native no-Node binary
 
 ## Scores
 
 Measured, reproduce with the commands in SCORES.md:
 
-- Version 0.42.0 (+ unreleased TLS/accounts, deep ML/app), tests 176/176, std 110 modules
+- Version 0.42.0 (+ unreleased TLS/accounts, deep ML/app, full self-host), tests 181/181, std 110 modules
 - Investigator 13 domains (parity, HOLD, proof, MCP/delegate, import, concurrency, resource, JEPA, package, host/deep, live MCP, browser, registry); external Muse Council/Runtime ranking (not shipped in this repo/npm): suggestion → proof → pass/fail → rank PASS only → take top, fail discarded
 - Council-guided repairs (external Muse council, not shipped) H/L/B/R defect classes fixed with regression; reruns 2,880 experiments each, 0 findings in searched space
 - Deep: HTTPS host (caller key/cert) + account sessions (scrypt passwords, rotating refresh, reuse detection, revocation), auth-token host, SQL-like file DB, ML linear/logistic/centroid + decision tree/random forest/MLP/metrics/CV (src/ml.mjs), real shop app composition accounts+host+DB+ML ensemble+UI (src/app.mjs, examples/real-app.mjs), INTERFACE checker, self-host structural parser (examples/deep.mjs). Bounds: no ACME/cert issuance, no email reset/OAuth/MFA, single-host session store, ML numeric in-memory small/medium data, no GPU/categorical encoding

@@ -170,7 +170,8 @@ export function compileToC(text){
       return {type:"int",code:`(${args[0]})`}; // floor/ceil/round of int
     }
     if(["sqrt","pow","upper","lower","trim","tlen","contains","starts","ends",
-        "split","join","reverse","sort","avg","maxlist","minlist","tojson","fromjson"]
+        "split","join","reverse","sort","avg","maxlist","minlist","tojson","fromjson",
+        "substr","indexof","charat","chr","codeat"]
         .includes(name))throw UNSUPPORTED(`builtin ${name}`);
     const fn=fns.get(name);
     if(!fn)throw new Error(`unknown function ${name}`);

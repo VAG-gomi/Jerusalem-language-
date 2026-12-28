@@ -25,6 +25,11 @@ export const BUILTINS={
   minlist:list=>Math.min(...list.map(Number)),
   tojson:x=>JSON.stringify(x),
   fromjson:s=>JSON.parse(String(s)),
+  substr:(s,a,b)=>String(s).slice(a,b),
+  indexof:(s,part)=>String(s).indexOf(String(part)),
+  charat:(s,i)=>String(s).charAt(i),
+  chr:n=>String.fromCharCode(n),
+  codeat:(s,i)=>String(s).charCodeAt(i),
 };
 export const BUILTIN_JS=`const __b={
 abs:x=>Math.abs(Number(x)),min:(a,b)=>Math.min(Number(a),Number(b)),
@@ -40,5 +45,8 @@ ends:(s,p)=>String(s).endsWith(String(p)),
 split:(s,sep)=>String(s).split(String(sep)),
 join:(l,sep)=>l.map(String).join(String(sep)),
 reverse:l=>[...l].reverse(),sort:l=>[...l].sort((a,b)=>Number(a)-Number(b)),
+substr:(s,a,b)=>String(s).slice(a,b),indexof:(s,p)=>String(s).indexOf(String(p)),
+charat:(s,i)=>String(s).charAt(i),chr:n=>String.fromCharCode(n),
+codeat:(s,i)=>String(s).charCodeAt(i),
 avg:l=>l.reduce((a,x)=>a+Number(x),0)/l.length,
 maxlist:l=>Math.max(...l.map(Number)),minlist:l=>Math.min(...l.map(Number)),tojson:x=>JSON.stringify(x),fromjson:s=>JSON.parse(String(s))};`;

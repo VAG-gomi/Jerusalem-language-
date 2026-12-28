@@ -18,7 +18,17 @@ HTTP host under HOLD/proof + file DB/SQL + ML ensemble score + detained
 payment + escaped dashboard (examples/real-app.mjs). Investigator host
 families ml-tree/ml-forest/ml-mlp/ml-metrics/app-real. Bounds: numeric
 in-memory ML, single-host app, seed training data, autonomy/production
-UNKNOWN. Tests 176/176.
+UNKNOWN.
+Full self-host: selfhost/full.jerusalem parser+compiler written in
+Jerusalem emits JavaScript for the programming core; src/selfhost.mjs
+compileWithSelfhost/runWithSelfhost/bootstrapSelfhost; frozen
+8-program corpus (selfhost/corpus.mjs, sha256-locked) parity vs
+interpreter, bootstrap byte-identical self-compile. New string
+builtins substr/indexof/charat/chr/codeat (interpreter + JS codegen;
+C subset rejects them explicitly). Bounds: subset only (no
+ACT/IMPORT/MODULE/JEPA), div/mod-by-zero and &&/|| value semantics
+differ outside conditions, FN locals set-before-read, seed on Node,
+autonomy/production UNKNOWN. Tests 181/181.
 
 ## v0.42.0 — 2026-12-28
 
