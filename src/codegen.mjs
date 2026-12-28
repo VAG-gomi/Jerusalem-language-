@@ -62,7 +62,7 @@ export function compileToJs(text,{maxSteps=10000000,importDir=null}={}){
   const v=validate(text);
   if(v.verdict!=="PASS")throw new Error("gate blocked: "+v.reason);
   const out=[BUILTIN_JS,"const __out=[];const __v={};let __steps=0;",
-    `const __cap=()=>{if(++__steps>${maxSteps})throw new Error("step cap exceeded");};`,
+    `const __cap=()=>{if((++__steps&1023)===0&&__steps>${maxSteps})throw new Error("step cap exceeded");};`,
     'const __add=(a,b)=>(typeof a==="string"||typeof b==="string")?String(a)+String(b):a+b;',
     'const __div=(a,b,op)=>{if(b===0)throw new Error(op==="/"?"division by zero":"modulo by zero");return op==="/"?a/b:a%b;};',
     'const __get=(a,i)=>{if(i<0||i>=a.length)throw new Error(`index ${i} out of bounds len ${a.length}`);return a[i];};',
