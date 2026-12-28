@@ -20,6 +20,6 @@ export {diagnostics,completions} from "./lsp.mjs";
 export {createRegistryServer,fetchPackage} from "./registry-server.mjs";
 export {compileToC} from "./codegen-c.mjs";
 export {createSession,DEFAULT_HEADER} from "./session.mjs";
-export {runFast} from "./fast.mjs";
+export {runFast,runAuto} from "./fast.mjs";
 export {createFacts} from "./facts.mjs";
 export {doctor} from "./doctor.mjs";
