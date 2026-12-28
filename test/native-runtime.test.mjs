@@ -42,7 +42,7 @@ test("native runtime builds, versions, first-user proof matches JS",
   assert.equal(r.route,"native-runtime");
   assert.match(NATIVE_RUNTIME.bound,/no Node/);
   const v=run(BIN,["--version"]);
-  assert.match(v.out,/jerusalem-native 0\.51\.1/);
+  assert.match(v.out,/jerusalem-native 0\.52\.0/);
   const file=path.join(ROOT,"examples/first-user.jerusalem");
   const native=run(BIN,[file]);
   const js=jsCli(file);

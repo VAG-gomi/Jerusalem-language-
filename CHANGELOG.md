@@ -1,5 +1,30 @@
 # Changelog
 
+## v0.52.0 — 2026-12-28
+Council singularity model: leashed self-prompting feedback loop
+inside Jerusalem (createSingularityCouncil/runSingularityLoop/
+resumeSingularityCouncil, CLI --singularity). Each cycle ends by
+generating its own next input prompt from evidence (UNKNOWN
+widen/run-search, coverage/calibration gaps, nearest production
+bar), ranked by evidence; parked kinds (money, new scope, bar
+move, self-adopt, edit-own-rules, owner eye, outside user,
+fix-proposal) never execute. Frozen card caps, hash-chained seat
+ledger (visible reasoning trace, dissent verbatim), pause/resume
+from JSON state, owner stop final. Goal: apk-created +
+production-level; production bars evidenced-or-parked, never
+self-declared. Independent refuter confirmed 5 REAL + 8 EDGE in
+first build (concurrency cap bypass, stop erased mid-cycle,
+unreachable CLI range, terminal self-prompt printed, resume
+erasing terminal status, returned-object aliasing executing a
+parked kind, pause ignored, hash-forgery invariants, ranking
+input dishonesty); all fixed with regressions, bounds disclosed
+(self-hash = accidental-corruption detection, cap per fork).
+Jerusalem Boost Android APK: android/ honest game-boost launcher
++ manual debug build script; APK builds/signs/verifies
+(minSdk 24, target 34). Device install/run, CI, Release/npm and
+outside user remain parked production bars. Scores unchanged
+46/60; production/strong autonomy UNKNOWN. Tests 357/357.
+
 ## v0.51.1 — 2026-12-28
 Patch: two native version tests still asserted jerusalem-native
 0.50.0 after the v0.51.0 bump, failing CI (test workflow) and the

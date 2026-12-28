@@ -17,6 +17,7 @@ const USAGE="jerusalem [--run] <program-file> [--import-dir <dir>]\n"+
   "tools: format lint debug lsp completions explain (library API)\n"+
   "doctor: jerusalem --doctor <program-file>\n"+
   "council: jerusalem --council [budget] [seed]\n"+
+  "singularity: jerusalem --singularity [cycles] [seed] [budget]\n"+
   "example: jerusalem --run examples/first-user.jerusalem";
 const args=process.argv.slice(2);
 const usageError=message=>{
@@ -65,6 +66,36 @@ if(args[0]==="--council"){
   console.log("EVIDENCE:",r.evidenceHash);
   // Exit 0 means the hunt completed; the verdict line is the result
   // (UNKNOWN is a completed hunt, not a crash). Usage errors exit 2.
+  process.exit(0);
+}
+if(args[0]==="--singularity"){
+  const cycles=args[1]===undefined?3:Number(args[1]);
+  const seed=args[2]===undefined?1:Number(args[2]);
+  const budget=args[3]===undefined?34:Number(args[3]);
+  const intArg=v=>v===undefined||/^-?\d+$/.test(v);
+  if(args.length>4||!intArg(args[1])||!intArg(args[2])||!intArg(args[3])||
+      !Number.isInteger(cycles)||cycles<1||cycles>20||
+      !Number.isInteger(seed)||Math.abs(seed)>2**31||
+      !Number.isInteger(budget)||budget<10||budget>100000)
+    usageError("usage: jerusalem --singularity [cycles 1..20] [seed] [budget 10..100000]");
+  const {runSingularityLoop}=await import("./council.mjs");
+  let r;
+  try{r=await runSingularityLoop({maxCycles:cycles,seed,budget,rounds:17,useNative:false});}
+  catch(e){console.error(`error: ${e.message}`);process.exit(2);}
+  for(const c of r.promptChain)
+    console.log("CYCLE",c.cycle,c.kind,"verdict",c.verdict,c.headline??"");
+  for(const c of r.promptChain)
+    if(c.nextPrompt)console.log("SELF-PROMPT",c.cycle+1+":",c.nextPrompt);
+  console.log("GOAL:",r.goal,"production",r.production.verdict);
+  for(const b of r.production.bars)console.log("BAR:",b.id,b.status,b.owner);
+  console.log("SINGULARITY:",r.status,"cycles",r.cyclesRun,
+    "spentBudget",r.spentBudget,"ownerEye",r.ownerEye);
+  if(r.controls)console.log("CONTROLS: bad",r.controls.bad,"good",r.controls.good);
+  console.log("FUNNEL:",JSON.stringify(r.funnel));
+  console.log("PARKED:",[...new Set(r.parked.map(p=>p.kind))].join(","));
+  console.log("BOUND:",r.bound);
+  console.log("STATE:",r.state.stateHash);
+  console.log("EVIDENCE:",r.evidenceHash);
   process.exit(0);
 }
 if(args[0]==="--tutorials"||args[0]==="--examples"){

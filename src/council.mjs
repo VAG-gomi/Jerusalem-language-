@@ -380,3 +380,421 @@ export function createCouncilAutonomy(opts={}){
     }};
 }
 export function councilHunt(opts){return createCouncilAutonomy(opts).hunt();}
+
+// ------------------------------------------------------------------
+// Council singularity model (v0.52): the leashed feedback loop.
+// Owner model: do not name one work and stop; when a Council work
+// ends, Council creates its own next input prompt from the evidence
+// and keeps going inside a frozen card cap, resuming after a pause
+// from saved state. Recursion is in thinking, never in authority:
+// self-prompts may only select search/proposal work inside the
+// frozen scope/caps. New scope, money, account/upload, irreversible
+// action, owner-eye spend, bar moves, self-adoption and editing its
+// own rules are parked as owner-ruling-needed, never executed.
+// The seat ledger below is the visible reasoning trace: seat
+// findings, dissent verbatim and evidence hashes -- summaries and
+// evidence, never raw hidden chain-of-thought. This is a leashed
+// feedback loop toward singularity, not AGI, not strong autonomy,
+// not singularity achieved.
+export const SINGULARITY_LEASH=Object.freeze({
+  allowed:Object.freeze(["run-search","widen-search","coverage-gap",
+    "calibration-gap","production-bar"]),
+  parked:Object.freeze(["new-scope","money","account-upload",
+    "irreversible","owner-eye","outside-user","bar-move","self-adopt",
+    "edit-own-rules","cap-exhausted","fix-proposal"]),
+  rule:"self-prompts select work only inside the frozen card scope/caps; parked kinds need an owner ruling; owner stop is final"});
+const SINGULARITY_BOUND="Singularity loop: Council organs generate their own next input prompt from evidence and feed it to the next cycle inside a frozen cap, pausing/resuming from a hash-chained snapshot. Organs, relation algebra, generators, ranking and leash are human-designed. Self-prompting inside human-designed caps is not AGI, not strong autonomy, not singularity achieved. Outside users/production/official gates/strong autonomy UNKNOWN; owner eye UNJUDGED. Evidence/state hashes are self-hashes, not signatures: they detect accidental corruption and naive tampering, not forgery by a state holder who recomputes them; budget cap is per resumed fork. Production level is never self-declared: bars are evidenced or parked.";
+export function classifySelfPrompt(prompt){
+  const kind=prompt?.kind;
+  if(SINGULARITY_LEASH.allowed.includes(kind))
+    return{kind,disposition:"execute-inside-cap"};
+  if(SINGULARITY_LEASH.parked.includes(kind))
+    return{kind,disposition:"parked-owner-ruling-needed"};
+  return{kind:kind??null,disposition:"parked-owner-ruling-needed",
+    reason:"unknown self-prompt kind is never executed by guessing"};
+}
+// Rank candidate next prompts by evidence; fail/parked suggestions
+// are discarded from execution (parked listed, never run).
+export function generateSelfPrompts(report,{cycle=0,budget=170,seed=1,nextBudget=null,productionBars=null}={}){
+  if(!report||typeof report!=="object")throw new Error("generateSelfPrompts: report must be an object");
+  const candidates=[];const confirmed=report.funnel?.confirmed??0;
+  if(!Number.isInteger(confirmed)||confirmed<0)throw new Error("generateSelfPrompts: funnel.confirmed must be a non-negative integer");
+  const unknowns=report.unknowns??[];
+  if(!Array.isArray(unknowns))throw new Error("generateSelfPrompts: unknowns must be an array");
+  const widen=unknowns.filter(u=>
+    u.classification==="UNKNOWN-searched-no-counterexample").length;
+  const unsearched=unknowns.filter(u=>
+    u.classification==="UNKNOWN-unsearched").length;
+  const vacuous=report?.finder?.vacuousExperiments??0;
+  const controlsPass=report?.controls?.pass;
+  if(confirmed>0)candidates.push({kind:"fix-proposal",
+    score:100+confirmed,source:"confirmed-finding",
+    prompt:`fix-proposal: propose fixing the defect class behind ${confirmed} confirmed claim(s), regression test first; adoption needs owner ruling, loop does not rewrite its own code`,
+    falsifier:"independent reproduction on original code fails",
+    evidenceHash:report.evidenceHash});
+  if(controlsPass===false)candidates.push({kind:"calibration-gap",
+    score:90,source:"controls-failed",
+    prompt:"calibration-gap: controls failed and the count was discarded; re-run controls before any new claim is counted",
+    falsifier:"controls pass 5/5 bad and 5/5 good on re-run",
+    evidenceHash:report?.evidenceHash??null});
+  if(widen>0)candidates.push({kind:"widen-search",
+    score:50+Math.min(widen,17),source:"UNKNOWN-searched-no-counterexample",
+    prompt:`widen-search: UNKNOWN not resolved; widen budget to ${nextBudget??budget*2}, fresh seed ${seed+cycle}, loop re-ranks; bar unchanged, owner eye UNJUDGED`,
+    falsifier:"a confirmed original finding appears, or cap is reached",
+    evidenceHash:report.evidenceHash});
+  if(unsearched>0)candidates.push({kind:"run-search",
+    score:45+Math.min(unsearched,17),source:"UNKNOWN-unsearched",
+    prompt:`run-search: ${unsearched} UNKNOWN class(es) unsearched; execute the named search inside cap at budget ${budget}, fresh seed ${seed+cycle}`,
+    falsifier:"searched space yields a confirmed finding or moves to searched-no-counterexample",
+    evidenceHash:report?.evidenceHash??null});
+  if(vacuous>0)candidates.push({kind:"coverage-gap",
+    score:40+Math.min(vacuous,10),source:"vacuous-experiments",
+    prompt:`coverage-gap: ${vacuous} vacuous experiment(s) were not searched and never counted; re-search with a fresh seed inside cap`,
+    falsifier:"vacuous count reaches 0 at the same budget",
+    evidenceHash:report?.evidenceHash??null});
+  if(Array.isArray(productionBars)){
+    const loopBar=productionBars.find(b=>b.owner==="loop"&&b.status!=="evidenced");
+    if(loopBar)candidates.push({kind:"production-bar",score:80,
+      source:"production-checklist",bar:loopBar.id,
+      prompt:`production-bar: nearest unmet loop-owned production bar '${loopBar.id}' (${loopBar.label}); work it inside cap, evidence required, never self-declared`,
+      falsifier:"bar evidence recorded and independently checked",
+      evidenceHash:report.evidenceHash??null});
+    for(const b of productionBars.filter(b=>b.owner!=="loop"&&b.status!=="evidenced"))
+      candidates.push({kind:b.owner==="owner"?"owner-eye":"outside-user",
+        score:0,source:"production-checklist",bar:b.id,
+        prompt:`${b.id}: parked -- ${b.ask}`,falsifier:null,
+        evidenceHash:report.evidenceHash??null});
+  }
+  // Standing parked candidates: the loop names what it may not do.
+  for(const kind of["owner-eye","bar-move","self-adopt","new-scope","money","account-upload","irreversible","edit-own-rules"])
+    candidates.push({kind,score:0,source:"leash",
+      prompt:`${kind}: parked -- owner ruling needed, never self-executed`,
+      falsifier:null,evidenceHash:report?.evidenceHash??null});
+  const ranked=candidates
+    .map(c=>({...c,...classifySelfPrompt(c)}))
+    .sort((a,b)=>b.score-a.score||a.kind.localeCompare(b.kind));
+  return{ranked,
+    executable:ranked.filter(c=>c.disposition==="execute-inside-cap"&&c.score>0),
+    parked:ranked.filter(c=>c.disposition!=="execute-inside-cap"),
+    discarded:ranked.filter(c=>c.disposition==="execute-inside-cap"&&c.score<=0)};
+}
+export const PRODUCTION_BARS=Object.freeze([
+ {id:"apk-created",label:"APK builds, signs and verifies (path+sha256+verify output)",owner:"loop",ask:"build the APK and record verify evidence"},
+ {id:"full-tests",label:"full test suite passes",owner:"loop",ask:"run full npm test"},
+ {id:"no-known-real-bugs",label:"no known REAL bugs open",owner:"loop",ask:"hunt, fix confirmed REAL classes, re-verify"},
+ {id:"docs-honest",label:"docs honest, bounds stated",owner:"loop",ask:"update docs with bounds"},
+ {id:"ci-green",label:"CI green on main",owner:"owner",ask:"owner pushes/merges; CI result checked on GitHub"},
+ {id:"release-npm-live",label:"GitHub Release + npm live verified",owner:"owner",ask:"owner publishes Release/npm; loop verifies clean install after"},
+ {id:"device-install-run",label:"APK installs and runs on a real device",owner:"owner",ask:"owner installs APK on phone and reports what it shows (owner eye)"},
+ {id:"outside-user",label:"one outside user unaided (FIRST_USER kit)",owner:"outside",ask:"one outside person tries Jerusalem unaided and reports confusion"},
+].map(Object.freeze));
+function productionState(evidence={}){
+  const bars=PRODUCTION_BARS.map(b=>{
+    const ev=evidence[b.id];
+    if(ev!==undefined&&b.owner!=="loop")
+      throw new Error("production leash: bar '"+b.id+"' is "+b.owner+"-owned; the loop cannot mark it evidenced");
+    if(ev!==undefined&&(typeof ev!=="string"||!ev.trim()||ev.length>500))
+      throw new Error("production evidence for '"+b.id+"' must be a non-empty string <=500 chars");
+    return{...b,status:ev?"evidenced":b.owner==="loop"?"unmet":"parked",
+      evidence:ev??null};});
+  return{goal:"apk-created+production-level",bars,
+    verdict:bars.every(b=>b.status==="evidenced")
+      ?"production-evidenced":"WARN-production-not-established"};
+}
+function singularityCard({ownerPrompt,maxCycles,budget,seed,rounds,useNative,totalBudgetCap}){
+  return{question:ownerPrompt,goal:"apk-created+production-level",
+    endCondition:"stop only when APK verified AND every production bar evidenced, or cap/blocker parked as mature UNKNOWN; production never self-declared",
+    class:"council-singularity-loop",
+    version:PACKAGE_VERSION,
+    baseline:"first-user DONE with valid proof before hunting",
+    bar:"each cycle: controls pass, claims REAL/EDGE only via reproducer+refuter, THEORETICAL never counted; zero findings is UNKNOWN, never PASS",
+    scope:"search and proposal work inside this card only; no code self-rewrite, no new scope",
+    caps:{maxCycles,budgetPerCycleStart:budget,totalBudgetCap,seed,rounds,
+      useNative,ownerEye:0},
+    seats:COUNCIL_ORGANS.map(o=>o.seat),
+    stopRule:"cap reached, controls/baseline failure, confirmed finding parked for owner ruling, or owner stop -> stop; UNKNOWN stays UNKNOWN",
+    leash:SINGULARITY_LEASH.rule};
+}
+function validateSingularityOpts(opts){
+  if(opts===null||opts===undefined)opts={};
+  if(typeof opts!=="object"||Array.isArray(opts))
+    throw new Error("singularity options must be an object");
+  const ALLOWED=["ownerPrompt","maxCycles","budget","seed","rounds",
+    "useNative","totalBudgetCap","state","productionEvidence"];
+  for(const k of Object.keys(opts))
+    if(!ALLOWED.includes(k))
+      throw new Error(`singularity leash: '${k}' steering/authority is not accepted; the loop prompts itself inside the frozen card, owner rules`);
+  const{ownerPrompt="keep going: find bugs, resolve UNKNOWN, propose the next work",
+    maxCycles=3,budget=34,seed=1,rounds=17,useNative=false}=opts;
+  if(typeof ownerPrompt!=="string"||!ownerPrompt.trim()||ownerPrompt.length>500)
+    throw new Error("ownerPrompt must be a non-empty string <=500 chars");
+  if(/\b(spend money|self-adopt|new scope|edit (its|your|own) rules|move the bar|bar-move|upload|publish|irreversible)\b/i.test(ownerPrompt))
+    throw new Error("singularity leash: ownerPrompt asks for parked authority (money/self-adopt/new-scope/rules/bar/upload); owner ruling needed, not relabelled as run-search");
+  if(!Number.isInteger(maxCycles)||maxCycles<1||maxCycles>20)
+    throw new Error("maxCycles must be an integer 1..20 (frozen cap)");
+  if(!Number.isInteger(budget)||budget<10||budget>100000)
+    throw new Error("budget must be an integer 10..100000");
+  if(!Number.isInteger(seed))throw new Error("seed must be an integer");
+  if(!Number.isInteger(rounds)||rounds<1||rounds>1000)
+    throw new Error("rounds must be an integer 1..1000");
+  if(typeof useNative!=="boolean")throw new Error("useNative must be a boolean");
+  const totalBudgetCap=opts.totalBudgetCap??Math.min(1000000,budget*(2**maxCycles-1));
+  if(!Number.isInteger(totalBudgetCap)||totalBudgetCap<budget||totalBudgetCap>1000000)
+    throw new Error("totalBudgetCap must be an integer >= budget and <= 1000000");
+  const productionEvidence=opts.productionEvidence??{};
+  if(!productionEvidence||typeof productionEvidence!=="object"||Array.isArray(productionEvidence))
+    throw new Error("productionEvidence must be an object");
+  productionState(productionEvidence);
+  return{ownerPrompt,maxCycles,budget,seed,rounds,useNative,totalBudgetCap,productionEvidence};
+}
+function freshSingularityState(o){
+  return{kind:"jerusalem-council-singularity",stateVersion:1,
+    version:PACKAGE_VERSION,status:"ready",cycle:0,spentBudget:0,
+    card:singularityCard(o),
+    pendingPrompt:{kind:"run-search",source:"owner",score:100,
+      prompt:o.ownerPrompt,falsifier:"baseline or controls fail, or cap reached",
+      disposition:"execute-inside-cap"},
+    production:productionState(o.productionEvidence??{}),
+    coverage:{experiments:0,vacuous:0,seedsUsed:[],unknownClasses:{}},
+    calibration:[],ledger:[],parked:[],lastVerdict:null};
+}
+function sealState(state){
+  const{stateHash:_drop,...body}=state;
+  return{...body,stateHash:councilHash(body)};
+}
+function verifySingularityState(state){
+  if(!state||typeof state!=="object"||Array.isArray(state))
+    throw new Error("singularity resume: state must be an object");
+  if(state.kind!=="jerusalem-council-singularity"||state.stateVersion!==1)
+    throw new Error("singularity resume: unknown state kind/version; flagged UNKNOWN, not resumed by guessing");
+  const{stateHash,...body}=state;
+  if(typeof stateHash!=="string"||councilHash(body)!==stateHash)
+    throw new Error("singularity resume: state hash mismatch (tampered or steered state rejected)");
+  const caps=state.card?.caps;
+  const bad=m=>{throw new Error("singularity resume: "+m+" rejected");};
+  if(!caps||typeof caps!=="object")bad("missing card caps");
+  if(!Number.isInteger(caps.maxCycles)||caps.maxCycles<1||caps.maxCycles>20)bad("caps.maxCycles out of range");
+  if(!Number.isInteger(caps.budgetPerCycleStart)||caps.budgetPerCycleStart<10||caps.budgetPerCycleStart>100000)bad("caps.budgetPerCycleStart out of range");
+  if(!Number.isInteger(caps.totalBudgetCap)||caps.totalBudgetCap<caps.budgetPerCycleStart||caps.totalBudgetCap>1000000)bad("caps.totalBudgetCap out of range");
+  if(!Number.isInteger(caps.seed)||Math.abs(caps.seed)>2**31)bad("caps.seed out of range");
+  if(!Number.isInteger(caps.rounds)||caps.rounds<1||caps.rounds>1000)bad("caps.rounds out of range");
+  if(caps.ownerEye!==0)bad("caps.ownerEye must be 0");
+  if(!Number.isInteger(state.cycle)||state.cycle<0||state.cycle>caps.maxCycles)bad("cycle outside frozen card caps");
+  if(!Number.isInteger(state.spentBudget)||state.spentBudget<0||state.spentBudget>caps.totalBudgetCap)bad("spentBudget outside frozen card caps");
+  if(!Array.isArray(state.ledger)||state.ledger.length!==state.cycle)bad("ledger length must equal cycle");
+  state.ledger.forEach((e,i)=>{if(e.cycle!==i+1)bad("ledger cycles must be sequential");});
+  for(const k of["calibration","parked"])if(!Array.isArray(state[k]))bad(k+" must be an array");
+  if(!state.coverage||typeof state.coverage!=="object"||!Array.isArray(state.coverage.seedsUsed))bad("coverage malformed");
+  if(!["ready","paused","cap-exhausted","awaiting-owner-ruling","controls-failed","stopped-baseline-failed","stopped"].includes(state.status))bad("unknown status");
+  if(state.production!==undefined){
+    if(!Array.isArray(state.production.bars))bad("production bars malformed");
+    for(const b of state.production.bars)
+      if(b.owner!=="loop"&&b.status==="evidenced"&&!b.evidence)bad("owner/outside bar evidenced without evidence");}
+  let prev=null;
+  for(const entry of state.ledger??[]){
+    if(entry.prevHash!==prev)
+      throw new Error("singularity resume: ledger hash chain broken rejected");
+    const{hash,...rest}=entry;
+    if(councilHash(rest)!==hash)
+      throw new Error("singularity resume: ledger entry hash mismatch rejected");
+    prev=hash;
+  }
+  if(state.pendingPrompt&&
+      classifySelfPrompt(state.pendingPrompt).disposition!=="execute-inside-cap")
+    throw new Error("singularity resume: pending prompt is parked/unknown kind; owner ruling needed, not resumed");
+  return state;
+}
+export function createSingularityCouncil(opts={}){
+  let state;
+  if(opts.state!==undefined){
+    const{state:saved,...rest}=opts;
+    if(Object.keys(rest).length)
+      throw new Error("singularity leash: resume takes saved state only; caps/scope cannot be re-steered on resume");
+    state=structuredClone(verifySingularityState(saved));
+    if(state.status==="stopped")
+      throw new Error("singularity resume: owner stop is final; stopped state cannot resume");
+    if(!state.production)state.production=productionState({});
+    // Terminal statuses stay terminal on resume (never erased to ready).
+    if(state.status==="paused")state.status="ready";
+  }else state=freshSingularityState(validateSingularityOpts(opts));
+  let pauseRequested=false,busy=false;
+  const api={
+    state:()=>sealState(structuredClone(state)),
+    snapshot:()=>sealState(structuredClone(state)),
+    pause(){pauseRequested=true;state.status="paused";
+      return api.snapshot();},
+    stop(){state.status="stopped";state.pendingPrompt=null;
+      return api.snapshot();},
+    recordBarEvidence(barId,evidence){
+      const bar=(state.production?.bars??[]).find(b=>b.id===barId);
+      if(!bar)throw new Error("production: unknown bar '"+barId+"'");
+      if(bar.owner!=="loop")
+        throw new Error("production leash: bar '"+barId+"' is "+bar.owner+"-owned; loop cannot mark it evidenced, it stays parked");
+      if(typeof evidence!=="string"||!evidence.trim()||evidence.length>500)
+        throw new Error("production evidence must be a non-empty string <=500 chars");
+      bar.status="evidenced";bar.evidence=evidence;
+      state.production.verdict=state.production.bars.every(b=>b.status==="evidenced")
+        ?"production-evidenced":"WARN-production-not-established";
+      return api.snapshot();},
+    async step(){
+      if(busy)throw new Error("singularity: cycle already in flight; concurrent step/run rejected (cap integrity)");
+      if(state.status==="stopped")
+        throw new Error("singularity: owner stop is final");
+      if(pauseRequested){pauseRequested=false;state.status="paused";
+        return{done:false,paused:true,state:api.snapshot()};}
+      if(["cap-exhausted","awaiting-owner-ruling","controls-failed","stopped-baseline-failed"].includes(state.status))
+        return{done:true,reason:state.status,state:api.snapshot()};
+      if(state.pendingPrompt&&
+          classifySelfPrompt(state.pendingPrompt).disposition!=="execute-inside-cap"){
+        state.parked.push({kind:state.pendingPrompt.kind,cycle:state.cycle,
+          prompt:state.pendingPrompt.prompt,disposition:"parked-owner-ruling-needed"});
+        state.pendingPrompt=null;state.status="awaiting-owner-ruling";
+        return{done:true,reason:"pending-prompt-parked",state:api.snapshot()};}
+      const caps=state.card.caps;
+      if(state.cycle>=caps.maxCycles||!state.pendingPrompt){
+        state.status="cap-exhausted";
+        return{done:true,reason:"cap-exhausted",state:api.snapshot()};}
+      const prompt=state.pendingPrompt;
+      const cycle=state.cycle+1;
+      // Budget for this cycle: widening doubles, others hold; the
+      // frozen total cap is never exceeded -- excess parks.
+      const want=prompt.kind==="widen-search"
+        ?caps.budgetPerCycleStart*2**(cycle-1):caps.budgetPerCycleStart;
+      const remaining=caps.totalBudgetCap-state.spentBudget;
+      if(want>remaining){
+        state.parked.push({kind:"cap-exhausted",cycle,
+          prompt:`cap-exhausted: next cycle wants budget ${want}, only ${remaining} remains in frozen cap; new cap needs owner ruling`,
+          disposition:"parked-owner-ruling-needed"});
+        state.pendingPrompt=null;state.status="cap-exhausted";
+        return{done:true,reason:"cap-exhausted",state:api.snapshot()};}
+      const seed=caps.seed+cycle-1;
+      busy=true;let report;
+      try{report=await createCouncilAutonomy(
+        {budget:want,seed,rounds:caps.rounds,useNative:caps.useNative,
+         resolveRounds:0}).huntOnce();}
+      finally{busy=false;}
+      if(state.status==="stopped"){state.pendingPrompt=null;
+        return{done:true,reason:"owner-stop",cycle:state.cycle,
+          state:api.snapshot()};}
+      state.cycle=cycle;state.spentBudget+=want;
+      state.lastVerdict=report.verdict;
+      state.coverage.experiments+=report.finder?.experimentsRun??0;
+      state.coverage.vacuous+=report.finder?.vacuousExperiments??0;
+      state.coverage.seedsUsed.push(seed);
+      for(const u of report.unknowns??[])
+        state.coverage.unknownClasses[u.classification]=
+          (state.coverage.unknownClasses[u.classification]??0)+1;
+      const generated=generateSelfPrompts(report,
+        {cycle,budget:want,seed:caps.seed,
+         nextBudget:caps.budgetPerCycleStart*2**cycle,
+         productionBars:state.production?.bars??null});
+      const next=generated.executable[0]??null;
+      const entry={cycle,prompt,verdict:report.verdict,
+        headline:report.headline??null,funnel:report.funnel??null,
+        controls:report.controls?{bad:`${report.controls.badCaught}/${report.controls.badTotal}`,
+          good:`${report.controls.goodCleared}/${report.controls.goodTotal}`,
+          pass:report.controls.pass,kind:report.controls.kind}:null,
+        seatFindings:report.seatFindings??[],
+        dissent:report.dissent??[],
+        unknowns:(report.unknowns??[]).map(u=>({
+          classification:u.classification,invariant:u.invariant??null,
+          reason:u.reason,nextExperiment:u.nextExperiment,
+          cost:u.cost,expiry:u.expiry,
+          ...resolveUnknownPlan(u,{capExhausted:cycle>=caps.maxCycles})})),
+        rankedSelfPrompts:generated.ranked,
+        nextPrompt:next,evidenceHash:report.evidenceHash,
+        prevHash:state.ledger.at(-1)?.hash??null};
+      entry.hash=councilHash(entry);
+      state.ledger.push(entry);
+      state.calibration.push({cycle,seed,budget:want,
+        claimed:report.funnel?.claimed??0,
+        confirmed:report.funnel?.confirmed??0,
+        controlsPass:report.controls?.pass??null,
+        verdict:report.verdict,evidenceHash:report.evidenceHash});
+      for(const p of generated.parked)
+        if(!state.parked.some(x=>x.kind===p.kind&&x.cycle===cycle))
+          state.parked.push({kind:p.kind,cycle,prompt:p.prompt,
+            disposition:p.disposition});
+      // Stop conditions inside the leash.
+      const confirmed=report.funnel?.confirmed??0;
+      if(confirmed>0){
+        // Fix-work is proposed and parked for owner ruling; the
+        // loop does not rewrite its own code or self-adopt.
+        state.parked.push({kind:"fix-proposal",cycle,
+          prompt:next?.prompt??"fix-proposal parked for owner ruling",
+          disposition:"parked-owner-ruling-needed"});
+        state.pendingPrompt=null;state.status="awaiting-owner-ruling";
+      }else if(report.baseline&&!report.baseline.pass){
+        state.pendingPrompt=null;state.status="stopped-baseline-failed";
+      }else if(report.controls&&!report.controls.pass){
+        state.pendingPrompt=next;state.status="controls-failed";
+      }else if(cycle>=caps.maxCycles){
+        state.pendingPrompt=next;state.status="cap-exhausted";
+      }else if(!next){
+        state.pendingPrompt=null;state.status="awaiting-owner-ruling";
+      }else{state.pendingPrompt=next;
+        state.status=pauseRequested?"paused":"ready";}
+      entry.nextWillRun=state.pendingPrompt!==null&&
+        state.status!=="cap-exhausted"&&state.cycle<caps.maxCycles;
+      entry.hash=councilHash((()=>{const{hash:_h,...rest}=entry;return rest;})());
+      state.ledger[state.ledger.length-1]=entry;
+      return{done:state.pendingPrompt===null||
+          state.status==="cap-exhausted"||state.status==="controls-failed",
+        cycle,report,entry,nextPrompt:state.pendingPrompt,
+        state:api.snapshot()};
+    },
+    // Feedback loop: self-prompt feeds the next cycle automatically
+    // inside the frozen cap; no owner "continue" needed. Pauses
+    // cleanly when pauseAfter cycles ran or pause() was called.
+    async run(runOpts={}){
+      if(runOpts===null||typeof runOpts!=="object"||Array.isArray(runOpts))
+        throw new Error("run options must be an object");
+      for(const k of Object.keys(runOpts))
+        if(k!=="pauseAfter")
+          throw new Error("singularity leash: run option '"+k+"' steering/authority is not accepted");
+      const{pauseAfter=null}=runOpts;
+      if(pauseAfter!==null&&(!Number.isInteger(pauseAfter)||pauseAfter<1))
+        throw new Error("pauseAfter must be a positive integer or null");
+      if(busy)throw new Error("singularity: cycle already in flight; concurrent step/run rejected (cap integrity)");
+      let ran=0;const cycles=[];
+      while(state.pendingPrompt&&state.cycle<state.card.caps.maxCycles){
+        if(pauseAfter!==null&&ran>=pauseAfter)break;
+        if(pauseRequested)break;
+        const r=await api.step();ran++;
+        if(r.entry)cycles.push(r.entry);
+        if(r.done)break;
+      }
+      if(pauseRequested){pauseRequested=false;
+        if(state.pendingPrompt)state.status="paused";}
+      else if(state.pendingPrompt&&state.cycle<state.card.caps.maxCycles&&
+          !["controls-failed","cap-exhausted","awaiting-owner-ruling"].includes(state.status))
+        state.status="paused";
+      const snapshot=api.snapshot();
+      const out={kind:"jerusalem-council-singularity",
+        mode:"council-singularity-leashed-feedback-loop",
+        card:structuredClone(state.card),status:state.status,verdict:state.lastVerdict,
+        goal:state.card.goal,production:structuredClone(state.production??productionState({})),
+        ownerEye:"UNJUDGED",cyclesRun:state.cycle,
+        spentBudget:state.spentBudget,coverage:structuredClone(state.coverage),
+        calibration:structuredClone(state.calibration),
+        ledger:structuredClone(state.ledger),
+        parked:structuredClone(state.parked),
+        pendingPrompt:structuredClone(state.pendingPrompt),
+        promptChain:state.ledger.map(e=>({cycle:e.cycle,
+          prompt:e.prompt.prompt,kind:e.prompt.kind,
+          verdict:e.verdict,headline:e.headline,
+          nextPrompt:e.nextWillRun?e.nextPrompt?.prompt??null:null})),
+        funnel:state.ledger.at(-1)?.funnel??
+          {claimed:0,deduped:0,reproduced:0,confirmed:0,fixed:0,reverified:0},
+        headline:state.ledger.at(-1)?.headline??null,
+        controls:state.ledger.at(-1)?.controls??null,
+        state:snapshot,bound:SINGULARITY_BOUND};
+      out.evidenceHash=councilHash({...out,state:undefined});
+      return out;
+    }};
+  return api;
+}
+export function resumeSingularityCouncil(state){
+  return createSingularityCouncil({state});}
+export async function runSingularityLoop(opts={}){
+  return createSingularityCouncil(opts).run();}

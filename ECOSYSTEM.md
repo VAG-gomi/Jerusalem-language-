@@ -1,4 +1,4 @@
-# Jerusalem ecosystem — v0.51.1
+# Jerusalem ecosystem — v0.52.0
 
 Inside ecosystem (shipped, tested):
 - Language core + std 110 modules (STD_INDEX.md)
