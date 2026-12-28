@@ -11,3 +11,4 @@ Five-score work: runFast codegen route loop100k 63ms first-run incl compile (ben
 Score1 safety complete-as-code: safety suite 5/5 + five-scores 3/3. Remaining for 10: independent outside proof.
 Plan managed: PLAN.md, doctor tools test pass, facts reactive. Scores honest unchanged pending outside users.
 Fast route default: runAuto codegen-first, runtime fallback. Tests pass.
+Library depth: std money/cart/report + order/inventory, real example grand300 change200.

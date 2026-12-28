@@ -1,8 +1,8 @@
 MODULE [money]
-FN [cents dollars]
-RETURN [dollars * 100]
+FN [change paid total]
+RETURN [paid - total]
 END
-FN [dollars cents]
-RETURN [cents / 100]
+FN [vat total percent]
+RETURN [total * percent / 100]
 END
 END

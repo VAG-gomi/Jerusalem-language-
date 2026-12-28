@@ -1,0 +1,8 @@
+MODULE [report]
+FN [average total count]
+RETURN [total / count]
+END
+FN [growth now before]
+RETURN [now - before]
+END
+END
