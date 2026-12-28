@@ -1,0 +1,8 @@
+MODULE [money]
+FN [cents dollars]
+RETURN [dollars * 100]
+END
+FN [dollars cents]
+RETURN [cents / 100]
+END
+END
