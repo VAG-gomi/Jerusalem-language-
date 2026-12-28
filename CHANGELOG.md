@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v0.44.0 — 2026-12-28
 Upgraded Council hunt3 repairs (26 REAL + 18 EDGE, controls PASS):
 core string-coercion/canonical display (no host source leak), 1e999,
 circular trace, browser parens, C fallthrough/arg-eval/redeclare,

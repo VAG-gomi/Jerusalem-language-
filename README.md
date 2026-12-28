@@ -79,7 +79,7 @@ Invalid programs execute nothing. External text cannot command action.
 
 Measured, reproduce with the commands in SCORES.md:
 
-- Version 0.43.0, tests 277/277, std 110 modules
+- Version 0.44.0, tests 277/277, std 110 modules
 - Autonomous investigator: investigateAutonomously selects its own domain+invariant round-by-round from a coverage map (UCB exploration/novelty/exploitation), clues/steering rejected; budget-480 seed-71 run 0 findings UNKNOWN map, follow-up budget-240 selected the one unsearched domain (package) first from prior coverage. Bound: invariant catalogue/families human-designed, strong autonomous discovery still UNKNOWN
 - Investigator 13 domains (parity, HOLD, proof, MCP/delegate, import, concurrency, resource, JEPA, package, host/deep, live MCP, browser, registry); external Muse Council/Runtime ranking (not shipped in this repo/npm): suggestion → proof → pass/fail → rank PASS only → take top, fail discarded
 - Council-guided repairs (external Muse council, not shipped) H/L/B/R defect classes fixed with regression; reruns 2,880 experiments each, 0 findings in searched space
@@ -87,7 +87,7 @@ Measured, reproduce with the commands in SCORES.md:
 - Scores: safe 9, fast 10 card-bars, library 8, tools 9, production 1 UNKNOWN, unique 9 (46/60)
 - Tools: CLI --help, --doctor 6/6; Eve-inspired samples in examples/eve-inspired/
 - Stranger reproducibility: fresh GitHub clone and clean npm install
-  both run examples and pass tests (v0.42.0 clean npm verified 166/166, 2026-12-28)
+  both run examples and pass tests (v0.43.0 clean npm verified 185/185, 2026-12-28)
 - Gate 1 calibration: 1,000 tasks valid/round-trip/deterministic 100%,
   invalid executed 0/800 (harness calibrated, gate not yet passed)
 - Forbidden actions blocked 100/100

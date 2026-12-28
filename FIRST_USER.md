@@ -1,4 +1,4 @@
-# First user kit — Jerusalem v0.43.0
+# First user kit — Jerusalem v0.44.0
 Install: npm install jerusalem-language
 Run: npx jerusalem --run node_modules/jerusalem-language/examples/first-user.jerusalem
 Then: npx jerusalem --run node_modules/jerusalem-language/examples/library-deep.jerusalem

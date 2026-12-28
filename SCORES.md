@@ -1,7 +1,7 @@
-# Scores — current v0.43.0 (2026-12-28)
+# Scores — current v0.44.0 (2026-12-28)
 Safe 9/10, Fast 10/10 card-bars, Library 8/10, Tools 9/10,
 Production 1/10 UNKNOWN, Unique 9/10 — total 46/60.
-Tests 277/277 (TLS/accounts + deep ML/app + full self-host bootstrap parity + autonomous invariant selection), std 110, investigator 13 domains searched,
+Tests 277/277 (TLS/accounts + deep ML/app + full self-host bootstrap parity + autonomous invariant selection + Council bug-hunt repairs), std 110, investigator 13 domains searched,
 H/L/B/R repairs rerun 2,880 experiments each, 0 findings in searched space.
 Strong autonomy UNKNOWN, outside users UNKNOWN. Council/Runtime is an
 external Muse council, not shipped in this repo/npm package.
