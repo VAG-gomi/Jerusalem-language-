@@ -15,6 +15,7 @@ Jerusalem model later. See JERUSALEM.md and REASON.md.
 
 Requires Node.js 18+.
 
+GitHub clone:
 ```bash
 git clone https://github.com/VAG-gomi/Jerusalem-language-.git
 cd Jerusalem-language-
@@ -22,6 +23,13 @@ node --test
 node src/cli.mjs --run examples/first-user.jerusalem
 node src/cli.mjs --run examples/stdlib.jerusalem
 node src/cli.mjs --run examples/program.jerusalem
+```
+
+npm package:
+```bash
+npm install jerusalem-language
+npx jerusalem --run node_modules/jerusalem-language/examples/first-user.jerusalem
+cd node_modules/jerusalem-language && npm test
 ```
 
 ## First program
@@ -65,7 +73,9 @@ Invalid programs execute nothing. External text cannot command action.
 
 Measured, reproduce with the commands in SCORES.md:
 
-- Tests 86/86
+- Tests 91/91
+- Stranger reproducibility: fresh GitHub clone and clean npm install
+  both run examples and pass 91/91 tests (v0.34.0, 2026-12-28)
 - Gate 1 calibration: 1,000 tasks valid/round-trip/deterministic 100%,
   invalid executed 0/800 (harness calibrated, gate not yet passed)
 - Forbidden actions blocked 100/100

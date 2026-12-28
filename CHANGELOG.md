@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.34.0 — 2026-12-28
+Tests shipped in npm package. Stranger reproducibility verified:
+fresh GitHub clone and clean npm install both run examples and
+pass tests 91/91.
+
 ## v0.33.0 — 2026-12-27
 Library 50 std modules, native modules/records/strings,
 compiler parity, stdlib behaviour all modules, EXAM-003.
