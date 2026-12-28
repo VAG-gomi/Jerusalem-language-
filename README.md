@@ -76,7 +76,7 @@ Measured, reproduce with the commands in SCORES.md:
 - Version 0.42.0, tests 166/166, std 110 modules
 - Investigator 13 domains (parity, HOLD, proof, MCP/delegate, import, concurrency, resource, JEPA, package, host/deep, live MCP, browser, registry); external Muse Council/Runtime ranking (not shipped in this repo/npm): suggestion → proof → pass/fail → rank PASS only → take top, fail discarded
 - Council-guided repairs (external Muse council, not shipped) H/L/B/R defect classes fixed with regression; reruns 2,880 experiments each, 0 findings in searched space
-- Deep: auth-token host, SQL-like file DB, ML classification, INTERFACE checker, self-host structural parser (examples/deep.mjs)
+- Deep: HTTPS host (caller key/cert) + account sessions (scrypt passwords, rotating refresh, reuse detection, revocation), auth-token host, SQL-like file DB, ML classification, INTERFACE checker, self-host structural parser (examples/deep.mjs). Bounds: no ACME/cert issuance, no email reset/OAuth/MFA, single-host session store
 - Scores: safe 9, fast 10 card-bars, library 8, tools 9, production 1 UNKNOWN, unique 9 (46/60)
 - Tools: CLI --help, --doctor 6/6; Eve-inspired samples in examples/eve-inspired/
 - Stranger reproducibility: fresh GitHub clone and clean npm install

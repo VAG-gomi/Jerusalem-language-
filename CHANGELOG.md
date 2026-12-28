@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+TLS/accounts: createHttpHost tls {key,cert} HTTPS option (TLSv1.2+);
+createAccountStore register/login, scrypt passwords, rotating refresh
+with reuse detection, logout/revoke-all, expiry, optional file store;
+opt-in /auth/* routes; investigator host families tls-https,
+tls-bad-options, account-login/wrong-password/refresh-rotate/
+refresh-reuse/revoke/expired. Bounds: caller supplies certificates
+(no ACME), no email reset/OAuth/MFA, single-host sessions,
+autonomy/production UNKNOWN.
+
 ## v0.42.0 — 2026-12-28
 
 Council/Runtime release prep: investigator expanded to 13 domains (host/deep, live MCP, browser, registry added); real findings H-01/H-02, L-01/L-02, B-01..B-07, R-01..R-10 fixed defect-class with regression tests, each rerun 2,880 experiments 0 findings in searched space. Tests 166/166. Bounds: generator families human-designed, loop chose seeded instances — strong autonomous discovery UNKNOWN; production users UNKNOWN; npm/GitHub Release are owner account steps.

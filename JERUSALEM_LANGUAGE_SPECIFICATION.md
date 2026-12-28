@@ -119,10 +119,15 @@ proof, MCP/delegate, import, concurrency, resource, JEPA, package,
 host/deep, live MCP, browser, registry); counterexamples shrunk and
 re-run; verdict CONFIRMED-FINDINGS or UNKNOWN-searched-no-counterexample.
 Families are human-designed; strong autonomous discovery is UNKNOWN.
-Host/deep: auth-token HTTP host under HOLD/proof, SQL-like file DB,
-UI rendering with escaping, ML linear/logistic/classifier, INTERFACE
-checker. Bounds: shared-secret bearer auth, no TLS/accounts; SQL subset
-no JOIN/transactions; ML numeric small models only.
+Host/deep: HTTP/HTTPS host under HOLD/proof (TLS via caller-supplied
+key/cert, TLSv1.2+), account sessions (scrypt passwords, short-lived
+access tokens bound to session, rotating refresh tokens with reuse
+detection, logout/revoke-all, optional atomic file store), auth-token
+host, SQL-like file DB, UI rendering with escaping, ML
+linear/logistic/classifier, INTERFACE checker. Bounds: no ACME/cert
+issuance, no email reset/OAuth/MFA/rate-limit service, single-host
+session store; SQL subset no JOIN/transactions; ML numeric small
+models only.
 Browser: browser/index.mjs runs the programming core with interpreter
 parity in searched space; host lines fail closed; record access is
 own-property only.

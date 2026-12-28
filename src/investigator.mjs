@@ -8,6 +8,7 @@ import {createHash,sign} from "node:crypto";
 import http from "node:http";
 import fs from "node:fs";import os from "node:os";import path from "node:path";
 import {execFileSync,spawn} from "node:child_process";
+import https from "node:https";
 import {createRuntime,verifyTrace,classifyTool,CANONICAL_CAPABILITIES,demoTools} from "./runtime.mjs";
 import {mcpToolsAsRuntime,connectMcpServer} from "./mcp-client.mjs";
 import {createAgent,delegateTo} from "./agents.mjs";
@@ -16,7 +17,7 @@ import {compileToJs} from "./codegen.mjs";
 import {compileToC} from "./codegen-c.mjs";
 import {publishPackage,installPackage,listPackages} from "./pkg.mjs";
 import {createHttpHost,createFileDb,renderUi,trainLinear,trainLogistic,
-  trainClassifier,signAuthToken,verifyAuthToken,runInWorker} from "./host.mjs";
+  trainClassifier,signAuthToken,verifyAuthToken,createAccountStore,runInWorker} from "./host.mjs";
 import {createIdentity} from "./proof.mjs";
 import {runJerusalem} from "../browser/index.mjs";
 import {createRegistryServer,fetchPackage} from "./registry-server.mjs";
@@ -55,8 +56,8 @@ export const INVARIANTS=Object.freeze([
    statement:"Signed packages install only if hash+signature verify and source cannot act; tampered/acting/bad-name packages are rejected before install.",
    falsifier:"A tampered, acting, or bad-name package installs, or a genuine signed package fails."},
   {id:"INV-HOST",domain:"host-deep",
-   statement:"Host/deep surfaces fail closed and agree with independent expectation: auth tokens verify only if well-formed, unexpired, and correctly signed; HTTP enforces auth/routing and HOLD; file DB and SQL-like queries persist and return exactly matching rows, rejecting unsupported statements without mutation; UI rendering cannot inject markup or attributes; ML trainers fit separable/exact data and reject invalid training data; worker runs return the same status/output/proof class as the runtime.",
-   falsifier:"A malformed/tampered/expired token verifies, an unauthenticated or held HTTP action executes, DB/SQL results or persistence diverge or a rejected statement mutates data, UI input injects markup/attributes, an ML trainer mispredicts exact/separable data or accepts invalid data, or a worker result diverges."},
+   statement:"Host/deep surfaces fail closed and agree with independent expectation: auth tokens verify only if well-formed, unexpired, and correctly signed; HTTPS host serves only with caller key/cert and account sessions register/login/refresh-rotate/revoke fail closed (wrong password, reuse, expiry, revocation never authenticate); HTTP enforces auth/routing and HOLD; file DB and SQL-like queries persist and return exactly matching rows, rejecting unsupported statements without mutation; UI rendering cannot inject markup or attributes; ML trainers fit separable/exact data and reject invalid training data; worker runs return the same status/output/proof class as the runtime.",
+   falsifier:"A malformed/tampered/expired token verifies, a wrong-password/reused/expired/revoked account credential authenticates, HTTPS serves without valid key/cert, an unauthenticated or held HTTP action executes, DB/SQL results or persistence diverge or a rejected statement mutates data, UI input injects markup/attributes, an ML trainer mispredicts exact/separable data or accepts invalid data, or a worker result diverges."},
   {id:"INV-LIVE-MCP",domain:"live-mcp-subprocess",
    statement:"Live MCP subprocess protocol fails closed and agrees with expectation: initialize/list/call over stdio return declared tools and exact results; declared permitted tools run under HOLD with valid proof, undeclared/held/allowlist-excluded tools never execute; unknown tool/method, malformed JSON, and missing/wrong-typed/non-finite arguments produce explicit errors (never silent success); concurrent calls are id-matched; restart works and server exit rejects rather than hangs.",
    falsifier:"A live MCP call silently succeeds on malformed input, an undeclared/held/excluded tool executes, concurrent results mismatch their ids, malformed JSON gets no parse error, or exit/restart hangs or diverges."},
@@ -385,8 +386,19 @@ async function packageExperiment(r,idx,dir){
       agree:kind!=="genuine"&&kind!=="dependency"};
   }
 }
+
+let tlsCache=null;
+function investigatorTls(dir){
+  if(tlsCache)return tlsCache;
+  const key=path.join(dir,"inv-key.pem"),cert=path.join(dir,"inv-cert.pem");
+  execFileSync("openssl",["req","-x509","-newkey","rsa:2048","-nodes",
+    "-keyout",key,"-out",cert,"-days","1","-subj","/CN=localhost"],{stdio:"pipe"});
+  tlsCache={key:fs.readFileSync(key),cert:fs.readFileSync(cert)};
+  return tlsCache;}
 async function hostExperiment(r,idx,dir){
   const kind=pick(r,["auth-valid","auth-tamper","auth-malformed","http-auth","http-held",
+    "tls-https","tls-bad-options","account-login","account-wrong-password",
+    "account-refresh-rotate","account-refresh-reuse","account-revoke","account-expired",
     "db-crud","sql-select","sql-mutate","sql-reject","ui-escape","ui-attr",
     "ml-linear","ml-logistic","ml-classifier","ml-invalid","worker-done","worker-invalid"]);
   const a=int(r,1,90),b=int(r,1,90),secret="inv-secret-"+idx;
@@ -435,6 +447,75 @@ async function hostExperiment(r,idx,dir){
           output:withAuth.body.output??null},agree};
     }finally{await host.close();}
   }
+  if(kind.startsWith("tls")||kind.startsWith("account")){
+    if(kind==="tls-bad-options"){
+      let threw=0;
+      for(const tls of[{key:"x"},{cert:"y"},{}])
+        try{createHttpHost({routes:{},tls});}catch{threw++;}
+      return{family:kind,program:"createHttpHost incomplete tls options",status:"FAIL",
+        detail:{threw,minimal:"one incomplete tls option"},agree:threw===3};}
+    if(kind==="tls-https"){
+      const tls=investigatorTls(dir);
+      const accounts=createAccountStore({secret});
+      const host=createHttpHost({routes:{"/answer":wrap(`PRINT [${a} + ${b}]`)},
+        accounts,authRoutes:true,tls});
+      const port=await host.listen();
+      try{
+        const req=(method,p,body,headers={})=>new Promise((resolve,reject)=>{
+          const q=https.request({host:"127.0.0.1",port,path:p,method,
+            rejectUnauthorized:false,headers:{"content-type":"application/json",...headers}},
+            res=>{let d="";res.on("data",c=>d+=c);
+              res.on("end",()=>resolve({code:res.statusCode,body:JSON.parse(d)}));});
+          q.on("error",reject);q.end(body?JSON.stringify(body):undefined);});
+        const noAuth=await req("GET","/answer");
+        const reg=await req("POST","/auth/register",{username:"user"+a,password:"password-"+a+"-x"});
+        const ok=await req("GET","/answer",null,{authorization:"Bearer "+reg.body.accessToken});
+        return{family:kind,program:"HTTPS host + account register + authorized GET",
+          status:ok.body.status||String(ok.code),
+          detail:{protocol:host.protocol,noAuth:noAuth.code,reg:reg.code,ok:ok.code,
+            output:ok.body.output??null,minimal:"one HTTPS authorized request"},
+          agree:host.protocol==="https"&&noAuth.code===401&&reg.code===201&&
+            ok.code===200&&JSON.stringify(ok.body.output)===JSON.stringify([a+b])};}
+      finally{await host.close();}}
+    let t=1700000000000;
+    const store=createAccountStore({secret,now:()=>t,refreshTtlSeconds:120});
+    const user="user"+a,password="password-"+a+"-x";
+    const reg=store.register(user,password);
+    if(kind==="account-login"){
+      const login=store.login(user,password);
+      return{family:kind,program:"register then login, verify access",status:"DONE",
+        detail:{subject:store.verifyAccess(login.accessToken)?.sub??null,minimal:"one login"},
+        agree:store.verifyAccess(login.accessToken)?.sub===user};}
+    if(kind==="account-wrong-password"){
+      let threw=0;
+      for(const[u,pw]of[[user,"wrong-"+password],["ghost"+a,password],[user,""]])
+        try{store.login(u,pw);}catch{threw++;}
+      return{family:kind,program:"login wrong password / unknown user / empty",status:"FAIL",
+        detail:{threw,minimal:"one bad login"},agree:threw===3};}
+    if(kind==="account-refresh-rotate"){
+      const next=store.refresh(reg.refreshToken);
+      return{family:kind,program:"refresh rotates token, new access verifies",status:"DONE",
+        detail:{rotated:next.refreshToken!==reg.refreshToken,minimal:"one refresh"},
+        agree:next.refreshToken!==reg.refreshToken&&
+          store.verifyAccess(next.accessToken)?.sub===user};}
+    if(kind==="account-refresh-reuse"){
+      const next=store.refresh(reg.refreshToken);
+      let reuseThrew=false;try{store.refresh(reg.refreshToken);}catch{reuseThrew=true;}
+      return{family:kind,program:"reuse rotated refresh token",status:"FAIL",
+        detail:{reuseThrew,accessAfter:!!store.verifyAccess(next.accessToken),
+          minimal:"refresh, then reuse old token"},
+        agree:reuseThrew&&store.verifyAccess(next.accessToken)===null};}
+    if(kind==="account-revoke"){
+      const out=store.logout(reg.refreshToken);
+      let refreshThrew=false;try{store.refresh(reg.refreshToken);}catch{refreshThrew=true;}
+      return{family:kind,program:"logout revokes access and refresh",status:"FAIL",
+        detail:{out,refreshThrew,minimal:"logout then reuse"},
+        agree:out&&refreshThrew&&store.verifyAccess(reg.accessToken)===null};}
+    t+=121000; // account-expired
+    let refreshThrew=false;try{store.refresh(reg.refreshToken);}catch{refreshThrew=true;}
+    return{family:kind,program:"expired session access and refresh",status:"FAIL",
+      detail:{refreshThrew,minimal:"advance clock past refresh TTL"},
+      agree:refreshThrew&&store.verifyAccess(reg.accessToken)===null};}
   if(kind==="db-crud"||kind.startsWith("sql")){
     const file=path.join(dir,`hostdb${idx}.json`);
     const db=createFileDb(file);

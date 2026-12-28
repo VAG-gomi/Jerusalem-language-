@@ -1,17 +1,20 @@
 import http from "node:http";
+import https from "node:https";
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
 import {Worker} from "node:worker_threads";
 import {createRuntime} from "./runtime.mjs";
 
-// Real host layer (Node). Bounds: single-process, no TLS/ORM/framework;
-// auth is shared-secret bearer token only (no users/refresh/revocation).
+// Real host layer (Node). Bounds: single-process, no ORM/framework.
+// Optional TLS (caller supplies key/cert; no ACME/cert issuance) and
+// account sessions (scrypt passwords, rotating refresh, revocation;
+// single-host store, no email reset/OAuth/MFA/rate-limit service).
 // Jerusalem programs still run under HOLD/proof via createRuntime.
 const b64u=s=>Buffer.from(s).toString("base64url");
-export function signAuthToken(subject,secret,{ttlSeconds=3600,now=Date.now()}={}){
+export function signAuthToken(subject,secret,{ttlSeconds=3600,now=Date.now(),claims={}}={}){
   if(!subject||!secret)throw new Error("signAuthToken needs subject and secret");
-  const payload=b64u(JSON.stringify({sub:String(subject),exp:Math.floor(now/1000)+ttlSeconds}));
+  const payload=b64u(JSON.stringify({...claims,sub:String(subject),exp:Math.floor(now/1000)+ttlSeconds}));
   const sig=crypto.createHmac("sha256",secret).update(payload).digest("base64url");
   return `${payload}.${sig}`;
 }
@@ -29,31 +32,143 @@ export function verifyAuthToken(token,secret,{now=Date.now()}={}){
     return claims;
   }catch{return null;}
 }
-export function createHttpHost({routes={},tools={},authSecret=null,authToken=null}={}){
-  const server=http.createServer(async(req,res)=>{
+
+// Account/session store. Passwords: scrypt + per-user salt. Refresh
+// tokens: opaque random, only SHA-256 hash stored, rotated on every use;
+// presenting an already-rotated refresh token revokes the whole session
+// (reuse detection). Access tokens are short-lived HMAC tokens carrying
+// the session id, so revocation takes effect immediately at verify time.
+// Optional JSON file persistence (atomic rename); single host only.
+const sha256=s=>crypto.createHash("sha256").update(s).digest("hex");
+export function createAccountStore({secret,file=null,accessTtlSeconds=900,
+  refreshTtlSeconds=7*24*3600,now=()=>Date.now()}={}){
+  if(!secret)throw new Error("createAccountStore needs secret");
+  let data={users:{},sessions:{}};
+  const load=()=>{if(file&&fs.existsSync(file))data=JSON.parse(fs.readFileSync(file,"utf8"));};
+  const save=()=>{if(!file)return;
+    fs.mkdirSync(path.dirname(path.resolve(file)),{recursive:true});
+    const tmp=file+".tmp";fs.writeFileSync(tmp,JSON.stringify(data,null,2),{mode:0o600});
+    fs.renameSync(tmp,file);};
+  load();
+  const hashPassword=(password,salt)=>
+    crypto.scryptSync(String(password),salt,64).toString("hex");
+  const issue=(subject)=>{
+    const sid=crypto.randomUUID();
+    const refreshToken=crypto.randomBytes(32).toString("base64url");
+    data.sessions[sid]={subject,refreshHash:sha256(refreshToken),usedHashes:[],
+      expiresAt:now()+refreshTtlSeconds*1000,revoked:false,createdAt:now()};
+    save();
+    return{subject,sessionId:sid,
+      accessToken:signAuthToken(subject,secret,{ttlSeconds:accessTtlSeconds,now:now(),claims:{sid}}),
+      refreshToken,accessTtlSeconds,refreshTtlSeconds};};
+  return{
+    register(username,password){
+      const name=String(username||"").trim();
+      if(!/^[A-Za-z0-9_.-]{3,64}$/.test(name))throw new Error("register: bad username");
+      if(String(password||"").length<8)throw new Error("register: password needs 8+ chars");
+      load();
+      if(data.users[name])throw new Error("register: username taken");
+      const salt=crypto.randomBytes(16).toString("hex");
+      data.users[name]={salt,passwordHash:hashPassword(password,salt),createdAt:now()};
+      save();return issue(name);},
+    login(username,password){
+      load();
+      const name=String(username||"").trim(),user=data.users[name];
+      // Same error + same scrypt cost for unknown user and wrong password.
+      const salt=user?user.salt:"0".repeat(32);
+      const got=Buffer.from(hashPassword(password||"",salt),"hex");
+      const want=user?Buffer.from(user.passwordHash,"hex"):Buffer.alloc(64);
+      if(!user||got.length!==want.length||!crypto.timingSafeEqual(got,want))
+        throw new Error("login: invalid credentials");
+      return issue(name);},
+    refresh(refreshToken){
+      load();
+      const h=sha256(String(refreshToken||""));
+      for(const[sid,s]of Object.entries(data.sessions)){
+        if(s.usedHashes.includes(h)){s.revoked=true;save();
+          throw new Error("refresh: token reuse detected, session revoked");}
+        if(s.refreshHash!==h)continue;
+        if(s.revoked)throw new Error("refresh: session revoked");
+        if(s.expiresAt<=now()){s.revoked=true;save();throw new Error("refresh: session expired");}
+        s.usedHashes.push(h);
+        const next=crypto.randomBytes(32).toString("base64url");
+        s.refreshHash=sha256(next);s.expiresAt=now()+refreshTtlSeconds*1000;save();
+        return{subject:s.subject,sessionId:sid,
+          accessToken:signAuthToken(s.subject,secret,{ttlSeconds:accessTtlSeconds,now:now(),claims:{sid}}),
+          refreshToken:next,accessTtlSeconds,refreshTtlSeconds};}
+      throw new Error("refresh: invalid token");},
+    verifyAccess(accessToken){
+      load();
+      const claims=verifyAuthToken(accessToken,secret,{now:now()});
+      if(!claims?.sid)return null;
+      const s=data.sessions[claims.sid];
+      if(!s||s.revoked||s.expiresAt<=now()||s.subject!==claims.sub)return null;
+      return claims;},
+    revoke(sessionId){load();const s=data.sessions[sessionId];
+      if(s){s.revoked=true;save();}return!!s;},
+    logout(refreshToken){
+      load();const h=sha256(String(refreshToken||""));
+      for(const s of Object.values(data.sessions))
+        if(s.refreshHash===h||s.usedHashes.includes(h)){s.revoked=true;save();return true;}
+      return false;},
+    revokeAll(subject){load();let n=0;
+      for(const s of Object.values(data.sessions))
+        if(s.subject===subject&&!s.revoked){s.revoked=true;n++;}
+      save();return n;},
+    sessionCount(subject){load();
+      return Object.values(data.sessions)
+        .filter(s=>!s.revoked&&s.expiresAt>now()&&(!subject||s.subject===subject)).length;}
+  };
+}
+
+export function createHttpHost({routes={},tools={},authSecret=null,authToken=null,
+  accounts=null,authRoutes=false,tls=null}={}){
+  if(tls&&(!tls.key||!tls.cert))
+    throw new Error("createHttpHost tls needs {key, cert} (PEM string/Buffer)");
+  const handler=async(req,res)=>{
     const url=new URL(req.url,"http://localhost");
-    const route=routes[url.pathname];
     const send=(code,obj)=>{res.writeHead(code,{"content-type":"application/json"});res.end(JSON.stringify(obj));};
-    let auth=null;
-    if(authSecret||authToken){
-      const m=/^Bearer (.+)$/.exec(req.headers.authorization||"");
-      if(authSecret)auth=m?verifyAuthToken(m[1],authSecret):null;
-      else if(m){const a=Buffer.from(m[1]),b=Buffer.from(authToken);
-        auth=a.length===b.length&&crypto.timingSafeEqual(a,b)?{sub:"token"}:null;}
-      if(!auth)return send(401,{error:"unauthorized"});
-    }
-    if(!route)return send(404,{error:"not found",path:url.pathname});
+    const readBody=async()=>{const body=await new Promise((resolve,reject)=>{
+      let d="";req.on("data",c=>d+=c);req.on("end",()=>resolve(d));req.on("error",reject);});
+      return body?JSON.parse(body):{};};
     try{
-      const body=await new Promise((resolve,reject)=>{let d="";req.on("data",c=>d+=c);req.on("end",()=>resolve(d));req.on("error",reject);});
-      const input=body?JSON.parse(body):{};
+      // Account endpoints (opt-in): register/login/refresh/logout.
+      if(accounts&&authRoutes&&url.pathname.startsWith("/auth/")){
+        if(req.method!=="POST")return send(405,{error:"method not allowed"});
+        const input=await readBody();
+        try{
+          if(url.pathname==="/auth/register")return send(201,accounts.register(input.username,input.password));
+          if(url.pathname==="/auth/login")return send(200,accounts.login(input.username,input.password));
+          if(url.pathname==="/auth/refresh")return send(200,accounts.refresh(input.refreshToken));
+          if(url.pathname==="/auth/logout")return send(200,{revoked:accounts.logout(input.refreshToken)});
+        }catch(e){return send(401,{error:e.message});}
+        return send(404,{error:"not found",path:url.pathname});
+      }
+      let auth=null;
+      if(authSecret||authToken||accounts){
+        const m=/^Bearer (.+)$/.exec(req.headers.authorization||"");
+        if(accounts)auth=m?accounts.verifyAccess(m[1]):null;
+        else if(authSecret)auth=m?verifyAuthToken(m[1],authSecret):null;
+        else if(m){const a=Buffer.from(m[1]),b=Buffer.from(authToken);
+          auth=a.length===b.length&&crypto.timingSafeEqual(a,b)?{sub:"token"}:null;}
+        if(!auth)return send(401,{error:"unauthorized"});
+      }
+      const route=routes[url.pathname];
+      if(!route)return send(404,{error:"not found",path:url.pathname});
+      const input=await readBody();
       const program=typeof route==="function"?route({method:req.method,query:Object.fromEntries(url.searchParams),input,auth}):route;
       const r=await createRuntime({tools,memory:{input:JSON.stringify(input)}}).run(program);
       send(r.status==="DONE"?200:422,{status:r.status,output:r.output,proof:r.proof,reason:r.reason||null});
     }catch(e){send(500,{error:e.message});}
-  });
-  return {server,
-    listen:()=>new Promise(resolve=>server.listen(0,"127.0.0.1",()=>resolve(server.address().port))),
-    close:()=>new Promise(resolve=>server.close(resolve))};
+  };
+  const server=tls?https.createServer(
+    {key:tls.key,cert:tls.cert,ca:tls.ca,requestCert:!!tls.requestCert,
+     rejectUnauthorized:tls.rejectUnauthorized!==false,minVersion:tls.minVersion||"TLSv1.2"},
+    handler):http.createServer(handler);
+  return {server,protocol:tls?"https":"http",
+    listen:(port=0,hostName="127.0.0.1")=>new Promise(resolve=>
+      server.listen(port,hostName,()=>resolve(server.address().port))),
+    close:()=>new Promise(resolve=>{server.closeAllConnections?.();server.close(resolve);})};
 }
 
 export function createFileDb(file){
