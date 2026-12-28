@@ -70,7 +70,7 @@ test("native compiler builds embedded, version, gate control",
   assert.equal(r.route,"native-compiler");
   assert.match(compileNativeCompilerSource(),/EMBEDDED_COMPILER_SOURCE/);
   const v=spawnSync(BIN,["--version"],{encoding:"utf8"});
-  assert.match(v.stdout,/jerusalem-native 0\.48\.0/);
+  assert.match(v.stdout,/jerusalem-native 0\.49\.0/);
   const bad=compileNative("PRINT [1]\n","bad.jerusalem");
   assert.equal(bad.code,1);
   assert.equal(bad.out,"");

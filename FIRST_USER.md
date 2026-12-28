@@ -1,4 +1,4 @@
-# First user kit — Jerusalem v0.48.0
+# First user kit — Jerusalem v0.49.0
 
 10 minutes, no help first try. Report where you got stuck.
 

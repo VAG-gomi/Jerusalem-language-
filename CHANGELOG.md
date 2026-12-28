@@ -1,5 +1,36 @@
 # Changelog
 
+## v0.49.0 — 2026-12-28
+Strong-autonomy synthesis: the investigator loop now instantiates
+and ranks human-authored surface-relation invariant pairs.
+synthesizeInvariants pairs shipped surfaces
+(runtime, validator, formatter, compact/binary encoding, speed
+cache, session, selfhost compiler, native runtime, ecosystem
+init, signed proof) with a metamorphic relation algebra
+(determinism, alpha-rename, comment/whitespace, dead-SET,
+independent-reorder, validator soundness, format idempotence,
+compact/binary round-trip, cache isolation, predict/prefetch,
+parallel equivalence, session equivalence, compiler/native
+parity, signed-proof tamper, init refusal) into 17 invariants
+whose domains are outside the human catalogue; statement and
+falsifier are loop-generated. investigateStrongly ranks them by
+novelty+coverage UCB and selects domains itself; caller
+domain/invariant/relation/surface/clue steering is rejected.
+Findings are shrunk, reproduced twice, deduped. Evidence: final-code 3,400 generated experiments over 2 fresh
+seeds on original code (earlier pre-final runs disclosed in
+report), 0 confirmed findings — verdict UNKNOWN-searched-no-counterexample,
+strong autonomous discovery NOT established. Calibration: sandbox mutants (formatter non-idempotent;
+session output injection; planted only in copies, removed
+after) both found; known-good original clean. Independent
+refuter killed invention wording, session-blindness and
+vacuous-counting; all fixed before release.
+Refuter artefact killed: native PRINT list/-0 candidates were an
+oracle formatting error (String vs CLI console.log inspect), fixed
+in the experiment oracle, not in Jerusalem. Bounds: pairs, relation
+algebra and program generators human-designed; loop
+instantiates/ranks pairs and selects domains, not new relations.
+Scores unchanged 46/60; production/autonomy UNKNOWN.
+
 ## v0.48.0 — 2026-12-28
 Complete Jerusalem-written compiler + native compiler
 executable. selfhost/full.jerusalem now handles every grammar

@@ -24,6 +24,19 @@ import {createShopApp} from "./app.mjs";
 import {createIdentity} from "./proof.mjs";
 import {runJerusalem} from "../browser/index.mjs";
 import {createRegistryServer,fetchPackage} from "./registry-server.mjs";
+import {formatProgram} from "./tools.mjs";
+import {encodeCompact,decodeCompact} from "./compact.mjs";
+import {encodeBinary,decodeBinary} from "./binary.mjs";
+import {createSpeedPhysics,createSpeedEngine} from "./physics.mjs";
+import {initProject} from "./ecosystem.mjs";
+import {signProof,verifySignedProof} from "./proof.mjs";
+import {validate} from "./validator.mjs";
+import {createSession} from "./session.mjs";
+import {runWithSelfhost} from "./selfhost.mjs";
+import {buildNativeRuntime} from "./native.mjs";
+import {HEADS} from "./grammar.mjs";
+import {execFile} from "node:child_process";
+import {inspect} from "node:util";
 
 const sha=s=>createHash("sha256").update(s).digest("hex");
 const canonical=v=>JSON.stringify(v,(k,x)=>x&&typeof x==="object"&&!Array.isArray(x)
@@ -113,7 +126,8 @@ function genProgram(r){
   }
 }
 
-const normOut=o=>(o??[]).map(v=>typeof v==="boolean"?(v?"true":"false"):String(v));
+const normOut=o=>(o??[]).map(v=>typeof v==="function"?"<function>"
+  :JSON.stringify(v)??String(v));
 async function interpOutcome(program){
   const r=await createRuntime({tools:{}}).run(program);
   return{status:r.status,output:normOut(r.output),reason:r.reason??null};
@@ -1458,3 +1472,453 @@ export function createAutonomousInvestigator(opts={}){
     }};
 }
 export function investigateAutonomously(opts){return createAutonomousInvestigator(opts).run();}
+
+
+// --- Strong-autonomy synthesis layer -------------------------------------
+// The loop instantiates and ranks human-authored surface-relation
+// pairs from a small metamorphic relation algebra, keeping only pairs
+// whose domain is NOT in the human catalogue above, and selects where
+// to look round by round with no caller domain/invariant/relation/
+// surface/clue/prior-coverage steering accepted. Honest bound: the
+// pairs, claim/falsifier text and experiment generators are
+// human-designed; the loop contributes instantiation, ranking and
+// selection only. It does not discover surfaces or invent relations. A confirmed, shrunk, independently
+// reproduced counterexample on original code is a loop discovery; zero
+// findings is UNKNOWN-searched-no-counterexample, never proof.
+const SYNTH_SURFACES=Object.freeze([
+  {surface:"runtime",module:"src/runtime.mjs"},
+  {surface:"validator",module:"src/validator.mjs"},
+  {surface:"formatter",module:"src/tools.mjs"},
+  {surface:"compact-encoding",module:"src/compact.mjs"},
+  {surface:"binary-encoding",module:"src/binary.mjs"},
+  {surface:"speed-cache",module:"src/physics.mjs"},
+  {surface:"session",module:"src/session.mjs"},
+  {surface:"selfhost-compiler",module:"src/selfhost.mjs"},
+  {surface:"native-runtime",module:"native/jerusalem.c"},
+  {surface:"ecosystem-init",module:"src/ecosystem.mjs"},
+  {surface:"signed-proof",module:"src/proof.mjs"},
+]);
+const SYNTH_RELATIONS=Object.freeze([
+  {relation:"determinism",surface:"runtime",
+   claim:"running the same generated program twice yields identical status, output and proof",
+   falsifier:"two runs of one program differ in status, output or proof"},
+  {relation:"alpha-rename-invariance",surface:"runtime",
+   claim:"renaming a bound variable everywhere preserves status and output",
+   falsifier:"a renamed program changes status or output"},
+  {relation:"comment-whitespace-invariance",surface:"runtime",
+   claim:"inserting full-line comments, blank lines and indentation preserves status and output",
+   falsifier:"comments/whitespace change status or output"},
+  {relation:"dead-set-invariance",surface:"runtime",
+   claim:"inserting an unused SET before REPORT preserves status and output",
+   falsifier:"a dead SET changes status or output"},
+  {relation:"independent-reorder-invariance",surface:"runtime",
+   claim:"swapping two independent SET lines preserves status and output",
+   falsifier:"reordering independent SETs changes status or output"},
+  {relation:"validator-soundness",surface:"validator",
+   claim:"validator PASS implies the runtime does not REPAIR, and validator rejection implies the runtime REPAIRs and never completes",
+   falsifier:"a PASS program REPAIRs, or a rejected program completes"},
+  {relation:"format-idempotent-semantics",surface:"formatter",
+   claim:"formatting is idempotent and preserves status and output",
+   falsifier:"format(format(p)) differs from format(p), or formatted p runs differently"},
+  {relation:"compact-roundtrip-semantics",surface:"compact-encoding",
+   claim:"decode(encode(p)) runs with identical status and output",
+   falsifier:"compact round-trip changes status or output"},
+  {relation:"binary-roundtrip-semantics",surface:"binary-encoding",
+   claim:"decode(encode(p)) is the identical text and runs identically",
+   falsifier:"binary round-trip changes text, status or output"},
+  {relation:"cache-isolation-equivalence",surface:"speed-cache",
+   claim:"a cache hit returns the same answer after the caller mutates the previous result",
+   falsifier:"mutating a returned result poisons a later cache hit"},
+  {relation:"session-equivalence",surface:"session",
+   claim:"running a body in a session equals running header+body+REPORT directly in status and output",
+   falsifier:"session and direct runs differ in status or output"},
+  {relation:"compiler-parity",surface:"selfhost-compiler",
+   claim:"the Jerusalem-written compiler's output runs with identical status class and output to the interpreter",
+   falsifier:"compiled and interpreted outcomes differ"},
+  {relation:"predict-prefetch-equivalence",surface:"speed-cache",
+   claim:"predicting and prefetching the next program never changes its answer versus computing it directly",
+   falsifier:"a prefetched answer differs from the direct answer"},
+  {relation:"parallel-equivalence",surface:"speed-cache",
+   claim:"parallel batch results equal sequential results in order and output",
+   falsifier:"a parallel result differs from its sequential result or order"},
+  {relation:"signed-proof-tamper",surface:"signed-proof",
+   claim:"a signed proof verifies under its pinned key and any single-field tamper or unpinned verification fails",
+   falsifier:"a tampered or unpinned signed proof verifies, or the genuine one does not"},
+  {relation:"init-scaffold-refusal",surface:"ecosystem-init",
+   claim:"project init scaffolds a runnable program once and refuses a second init into the non-empty directory without mutation",
+   falsifier:"second init succeeds or mutates the scaffold, or the scaffold does not run"},
+  {relation:"native-parity",surface:"native-runtime",
+   claim:"the native executable (no Node) agrees with the interpreter on status and output for generated programs",
+   falsifier:"native and interpreted outcomes differ"},
+].map(Object.freeze));
+
+export function synthesizeInvariants({seed=1}={}){
+  if(typeof seed!=="number"||!Number.isFinite(seed))
+    throw new Error("synthesizeInvariants: seed must be a finite number");
+  const catalogueDomains=new Set(INVARIANTS.map(i=>i.domain));
+  const catalogueIds=new Set(INVARIANTS.map(i=>i.id));
+  const r=rng((seed^0x51ab3)>>>0);
+  const invented=[];
+  for(const rel of SYNTH_RELATIONS){
+    const surf=SYNTH_SURFACES.find(s=>s.surface===rel.surface);
+    const domain=`synth-${rel.surface}-${rel.relation}`;
+    if(catalogueDomains.has(domain))continue;
+    const id="INV-SYN-"+sha(domain).slice(0,8).toUpperCase();
+    if(catalogueIds.has(id))continue;
+    invented.push(Object.freeze({
+      id,domain,surface:rel.surface,module:surf.module,
+      relation:rel.relation,inventedByLoop:true,
+      statement:`For generated programs over the ${HEADS.length}-head grammar, ${rel.claim} (surface ${rel.surface}, ${surf.module}).`,
+      falsifier:`A generated program where ${rel.falsifier}.`,
+      novelty:1,tiebreak:r()}));
+  }
+  return Object.freeze(invented);
+}
+
+function genSynthProgram(r){
+  const a=int(r,-20,50),b=int(r,1,30),c=int(r,2,12);
+  const op=pick(r,["+","-","*"]);
+  const family=pick(r,["arith","loop","when","fn","list","record","string",
+    "nested","while","bool","float","builtin","mutate","capture","module",
+    "json","unicode","big","modneg","sortjoin","pow","edge-invalid",
+    "nested-data","string-edge","shadow","proto-field","recursion"]);
+  let body;
+  switch(family){
+    case "loop":body=`SET [x = 0]\nLOOP [i from 1 to ${c}]\nSET [x = x + i * ${int(r,1,5)}]\nEND\nPRINT [x]`;break;
+    case "when":body=`SET [x = ${a}]\nWHEN [x ${pick(r,["<",">","==","!="])} ${b}]\nPRINT [x + ${c}]\nELSE\nPRINT [x - ${c}]\nEND`;break;
+    case "fn":body=`FN [f n]\nRETURN [n * ${c} + ${b}]\nEND\nSET [x = f(${a})]\nPRINT [x]`;break;
+    case "list":body=`LIST [xs = ${a}, ${b}, ${c}]\nSET [x = sum(xs) + len(xs)]\nPRINT [x]`;break;
+    case "record":body=`RECORD [rec = v: ${a}, w: ${b}]\nSET [x = getf(rec, "v") + getf(rec, "w")]\nPRINT [x]`;break;
+    case "string":body=`SET [x = upper("ab${c}")]\nPRINT [x]\nPRINT [tlen(x)]`;break;
+    case "nested":body=`SET [x = 0]\nLOOP [i from 1 to ${int(r,2,6)}]\nLOOP [j from 1 to ${int(r,2,6)}]\nSET [x = x + i * j]\nEND\nEND\nPRINT [x]`;break;
+    case "while":body=`SET [x = ${int(r,1,9)}]\nLOOP [while x < ${int(r,50,500)}]\nSET [x = x * 2 + 1]\nEND\nPRINT [x]`;break;
+    case "bool":body=`SET [x = ${a}]\nPRINT [x ${pick(r,["<",">","=="])} ${b} && ${c} > 1]`;break;
+    case "float":body=`SET [x = ${a} / ${c}]\nPRINT [x]\nPRINT [floor(x)]`;break;
+    case "builtin":body=`SET [x = max(abs(${a}), min(${b}, ${c}))]\nPRINT [x]`;break;
+    case "mutate":body=`LIST [xs = ${a}, ${b}, ${c}]\nPUSH [xs, ${a+b}]\nSETAT [xs, 0, ${c}]\nSET [x = sum(xs)]\nPRINT [x]\nPRINT [xs]`;break;
+    case "capture":body=`FN [outer n]\nSET [x = n + ${c}]\nFN [inner]\nRETURN [x]\nEND\nRETURN [inner()]\nEND\nPRINT [outer(${int(r,1,9)})]`;break;
+    case "module":body=`MODULE [m]\nFN [f n]\nRETURN [n * ${c}]\nEND\nEND\nSET [x = m.f(${b})]\nPRINT [x]`;break;
+    case "json":body=`LIST [xs = ${a}, ${b}]\nSET [x = tojson(xs)]\nPRINT [x]\nPRINT [len(fromjson(x))]`;break;
+    case "unicode":body=`SET [x = upper("ßé${c}")]\nPRINT [x]\nPRINT [tlen(x)]`;break;
+    case "big":body=`SET [x = ${int(r,100000,999999)} * ${int(r,1000,9999)}]\nPRINT [x]`;break;
+    case "modneg":body=`SET [x = ${a} % ${c}]\nPRINT [x]\nPRINT [x / ${c}]`;break;
+    case "sortjoin":body=`LIST [xs = ${c}, ${a}, ${b}]\nSET [x = sort(xs)]\nPRINT [x]\nPRINT [join(reverse(split("a,b,c", ",")), "-")]`;break;
+    case "pow":body=`SET [x = pow(${c}, 3) + sqrt(${b*b})]\nPRINT [x]`;break;
+    case "edge-invalid":body=pick(r,[
+      `SET [x = ${a} / 0]\nPRINT [x]`,
+      `LIST [xs = 1, 2]\nPRINT [get(xs, ${int(r,5,50)})]`,
+      `PRINT [sqrt(-${c})]`,
+      `PRINT [missing${int(r,1,999)}]`,
+      `SET [x = avg([])]\nPRINT [x]`,
+      `PRINT [join([1, 2], "-")]`]);break;
+    case "nested-data":body=`LIST [xs = ${a}, ${b}]\nRECORD [rec = v: xs, w: ${c}]\nSET [x = getf(rec, "v")]\nPRINT [x]\nPRINT [rec]`;break;
+    case "string-edge":body=pick(r,[
+      `SET [x = substr("abcdef", ${int(r,-3,2)}, ${int(r,2,9)})]\nPRINT [x]`,
+      `SET [x = split("a,,b,", ",")]\nPRINT [x]\nPRINT [len(x)]`,
+      `SET [x = chr(${int(r,65,200)})]\nPRINT [x]\nPRINT [codeat(x, 0)]`,
+      `SET [x = trim("  ab ${c}  ")]\nPRINT [x]`]);break;
+    case "shadow":body=`FN [abs n]\nRETURN [n + 100]\nEND\nSET [x = abs(-${c})]\nPRINT [x]`;break;
+    case "proto-field":body=pick(r,[
+      `RECORD [rec = v: ${a}]\nPRINT [getf(rec, "constructor")]`,
+      `RECORD [rec = v: ${a}]\nPRINT [rec.v]`,
+      `RECORD [rec = v: ${a}]\nSETF [rec, "w", ${b}]\nPRINT [rec]`]);break;
+    case "recursion":body=`FN [fib n]\nWHEN [n < 2]\nRETURN [n]\nEND\nRETURN [fib(n - 1) + fib(n - 2)]\nEND\nSET [x = fib(${int(r,5,12)})]\nPRINT [x]`;break;
+    default:body=`SET [x = ${a} ${op} ${b}]\nSET [y = x ${op} ${c}]\nPRINT [y]`;
+  }
+  return{family,body,program:wrap(body)};
+}
+const sameOutcome=(a,b)=>(a.status==="DONE")===(b.status==="DONE")&&
+  (a.status!=="DONE"||JSON.stringify(a.output)===JSON.stringify(b.output));
+const exactOutcome=(a,b)=>a.status===b.status&&
+  JSON.stringify(a.output)===JSON.stringify(b.output);
+
+async function synthExperiment(inv,r,ctx,override=null){
+  const gen=override?{family:"override",body:null,program:override}
+    :genSynthProgram(r);
+  const program=gen.program;
+  const base=await interpOutcome(program);
+  const done=(agree,detail)=>({family:`synth-${inv.relation}-${gen.family}`,
+    program,agree,detail,vacuous:!!detail?.vacuous});
+  try{
+    switch(inv.relation){
+      case "determinism":{
+        const r1=await createRuntime({tools:{}}).run(program);
+        const r2=await createRuntime({tools:{}}).run(program);
+        return done(r1.status===r2.status&&
+          JSON.stringify(normOut(r1.output))===JSON.stringify(normOut(r2.output))&&
+          r1.proof===r2.proof,{proof1:r1.proof,proof2:r2.proof});}
+      case "alpha-rename-invariance":{
+        const renamed=program.split(/("[^"]*")/).map((part,i)=>i%2?part
+          :part.replace(/\bx\b/g,"zxq").replace(/\by\b/g,"zxr")).join("");
+        return done(exactOutcome(base,await interpOutcome(renamed)),
+          {transformed:renamed});}
+      case "comment-whitespace-invariance":{
+        const lines=program.split("\n");
+        const t=lines.flatMap((l,i)=>i===0?[l]:["",`# synth comment ${i}`,"  "+l]).join("\n");
+        return done(exactOutcome(base,await interpOutcome(t)),{transformed:t});}
+      case "dead-set-invariance":{
+        const t=program.replace(/\nREPORT/,"\nSET [unusedzz = 123]\nREPORT");
+        return done(exactOutcome(base,await interpOutcome(t)),{transformed:t});}
+      case "independent-reorder-invariance":{
+        let p=program;
+        if(!override){const a=int(r,-20,50),b=int(r,1,30),c=int(r,2,12);
+          p=wrap(`SET [x = ${a} + ${c}]\nSET [y = ${b} * ${c}]\nPRINT [x + y]`);}
+        const lines=p.split("\n");
+        const idx=lines.map((l,i)=>/^SET \[/.test(l)?i:-1).filter(i=>i>=0);
+        if(idx.length<2)return done(true,{note:"no two SET lines",vacuous:true});
+        const t=[...lines];[t[idx[0]],t[idx[1]]]=[t[idx[1]],t[idx[0]]];
+        const a1=await interpOutcome(p),a2=await interpOutcome(t.join("\n"));
+        return{family:`synth-${inv.relation}-reorder`,program:p,
+          agree:exactOutcome(a1,a2),detail:{transformed:t.join("\n")}};}
+      case "validator-soundness":{
+        let p=program;
+        if(!override&&r()<0.5){
+          const kind=pick(r,["no-asl","unknown-head","missing-end","act-held","dup-report"]);
+          if(kind==="no-asl")p=program.split("\n").slice(1).join("\n");
+          else if(kind==="unknown-head")p=program.replace("PRINT","ZZZZ");
+          else if(kind==="missing-end")p=program.replace(/\nEND/,"");
+          else if(kind==="act-held")p=program.replace(/\nREPORT/,
+            "\nACT [helper: delete]\nREPORT");
+          else p=program+"\nREPORT [ledger, proof]";
+        }
+        const v=validate(p);
+        const out=await interpOutcome(p);
+        const agree=v.verdict==="PASS"?out.status!=="REPAIR"
+          :out.status==="REPAIR";
+        return{family:`synth-${inv.relation}-mutant`,program:p,agree,
+          detail:{verdict:v.verdict,reason:v.reason??null,status:out.status}};}
+      case "format-idempotent-semantics":{
+        let f1,f2;
+        try{f1=formatProgram(program);f2=formatProgram(f1);}
+        catch(e){return done(base.status==="REPAIR",
+          {formatError:String(e.message||e),status:base.status});}
+        const out=await interpOutcome(f1);
+        return done(f1===f2&&exactOutcome(base,out),
+          {idempotent:f1===f2,transformed:f1});}
+      case "compact-roundtrip-semantics":{
+        let t;
+        try{t=decodeCompact(encodeCompact(program));}
+        catch(e){return done(base.status==="REPAIR",
+          {compactError:String(e.message||e),status:base.status});}
+        return done(exactOutcome(base,await interpOutcome(t)),
+          {textIdentical:t===program,transformed:t});}
+      case "binary-roundtrip-semantics":{
+        let t;
+        try{t=decodeBinary(encodeBinary(program));}
+        catch(e){return done(base.status==="REPAIR",
+          {binaryError:String(e.message||e),status:base.status});}
+        return done(t===program&&exactOutcome(base,await interpOutcome(t)),
+          {textIdentical:t===program});}
+      case "cache-isolation-equivalence":{
+        if(base.status!=="DONE")return done(true,{note:"not cacheable shape",vacuous:true});
+        const physics=createSpeedPhysics({maxEntries:8});
+        const first=physics.run(program);
+        const pristine=JSON.stringify({output:first.output,vars:first.vars});
+        first.output.push("POISON");
+        for(const k of Object.keys(first.vars))first.vars[k]="POISON";
+        const second=physics.run(program);
+        return done(JSON.stringify({output:second.output,vars:second.vars})===pristine,
+          {cache:second.cache});}
+      case "session-equivalence":{
+        const body=gen.body??program.split("\n")
+          .filter(l=>!/^(ASL|GOAL|HOLD|REPORT)\b/.test(l.trim())).join("\n");
+        const s=await createSession({}).run(body);
+        return done(exactOutcome(base,
+          {status:s.status,output:normOut(s.output)}),{sessionStatus:s.status});}
+      case "compiler-parity":{
+        let out;
+        try{out={status:"DONE",output:normOut(await runWithSelfhost(program))};}
+        catch(e){out={status:"FAIL",output:[],reason:String(e.message||e)};}
+        return done(sameOutcome(base,out),{compiled:out});}
+      case "predict-prefetch-equivalence":{
+        if(base.status!=="DONE")return done(true,{note:"not cacheable shape",vacuous:true});
+        let other=genSynthProgram(r).program;
+        if((await interpOutcome(other)).status!=="DONE")other=program;
+        const physics=createSpeedPhysics({maxEntries:8});
+        physics.run(program);physics.run(other);physics.run(program);
+        physics.prefetchNext(program);
+        const got=physics.run(other);
+        const direct=createSpeedPhysics({maxEntries:8}).run(other);
+        return done(JSON.stringify(got.output)===JSON.stringify(direct.output),
+          {cache:got.cache});}
+      case "parallel-equivalence":{
+        if(base.status!=="DONE")return done(true,{note:"not cacheable shape",vacuous:true});
+        let other=genSynthProgram(r).program;
+        if((await interpOutcome(other)).status!=="DONE")other=program;
+        const texts=[program,other,program];
+        const engine=createSpeedEngine({workers:2});
+        try{
+          const par=await engine.runManyParallel(texts);
+          const seq=texts.map(t=>createSpeedPhysics({maxEntries:8}).run(t));
+          return done(par.every((p,i)=>p.index===i&&
+            JSON.stringify(p.output)===JSON.stringify(seq[i].output)),
+            {outputs:par.map(p=>p.output)});
+        }finally{await engine.close?.();}}
+      case "signed-proof-tamper":{
+        const res=await createRuntime({tools:{}}).run(program);
+        if(!res.proof)return done(true,{note:"no proof",vacuous:true});
+        const identity=createIdentity();
+        const bundle=signProof({proof:res.proof,program,status:res.status},identity);
+        const genuine=verifySignedProof(bundle,{publicKey:identity.publicKey});
+        const tampered=verifySignedProof({...bundle,status:"DONE-X"},
+          {publicKey:identity.publicKey});
+        const unpinned=verifySignedProof(bundle,{});
+        return done(genuine&&!tampered&&!unpinned,
+          {genuine,tampered,unpinned});}
+      case "init-scaffold-refusal":{
+        const dir=path.join(ctx.dir,"proj"+int(r,1,1000000000));
+        const first=initProject(dir,{name:"synth-proj"});
+        const main=fs.readFileSync(path.join(dir,"main.jerusalem"),"utf8");
+        const out=await interpOutcome(main);
+        let refused=false;
+        try{initProject(dir,{name:"synth-proj"});}catch{refused=true;}
+        const after=fs.readFileSync(path.join(dir,"main.jerusalem"),"utf8");
+        return done(out.status==="DONE"&&refused&&after===main,
+          {files:first.files,status:out.status,refused});}
+      case "native-parity":{
+        if(!ctx.useNative)return done(true,{note:"native disabled by caller option",vacuous:true});
+        if(!ctx.nativeBin){
+          ctx.nativeBin=path.join(ctx.dir,"jerusalem-native-synth");
+          await buildNativeRuntime(ctx.nativeBin,{force:true});
+        }
+        const file=path.join(ctx.dir,"synth-prog.jerusalem");
+        fs.writeFileSync(file,program);
+        const res=await new Promise(resolve=>{
+          execFile(ctx.nativeBin,["--run",file],{timeout:10000},
+            (err,stdout)=>resolve({err,stdout:String(stdout||"")}));
+        });
+        const status=(res.stdout.match(/^STATUS: (\S+)/m)||[])[1]??"FAIL";
+        const output=[...res.stdout.matchAll(/^PRINT: (.*)$/gm)].map(m=>m[1]);
+        // Native PRINT mimics the JS CLI console.log rendering
+        // (util.inspect for values, strings as-is, -0 preserved).
+        const raw=await createRuntime({tools:{}}).run(program);
+        const shown={status:raw.status,
+          output:(raw.output??[]).map(v=>typeof v==="string"?v:inspect(v))};
+        return done(sameOutcome(shown,{status,output}),
+          {native:{status,output},shown});}
+      default:return done(false,{error:"unknown relation "+inv.relation});
+    }
+  }catch(e){
+    return done(false,{error:String(e.message||e)});
+  }
+}
+
+export function createStrongAutonomousInvestigator(opts={}){
+  const{budget=140,seed=1,rounds=34,useNative=true}=opts;
+  for(const k of["domain","invariant","relation","surface","clue","priorCoverage","target","hint"])
+    if(opts[k]!==undefined)
+      throw new Error("strong autonomous investigator invents and selects its own invariant+domain; clues are not accepted");
+  if(!Number.isInteger(budget)||budget<10)throw new Error("budget must be an integer >= 10");
+  if(!Number.isInteger(rounds)||rounds<1)throw new Error("rounds must be an integer >= 1");
+  return{
+    async run(){
+      const invented=synthesizeInvariants({seed})
+        .filter(inv=>useNative||inv.relation!=="native-parity");
+      const coverage={};
+      for(const inv of invented)
+        coverage[inv.id]={invariant:inv.id,domain:inv.domain,experiments:0,
+          families:{},findings:0};
+      const coverageBefore=JSON.parse(JSON.stringify(coverage));
+      const r=rng(seed);
+      const dir=fs.mkdtempSync(path.join(os.tmpdir(),"jerusalem-strong-"));
+      const ctx={dir,useNative,nativeBin:null};
+      const findings=[],rejected=[],searched={},selectionLog=[];
+      let spent=0,vacuous=0;
+      try{
+        for(let round=0;round<rounds&&spent<budget;round++){
+          const total=Object.values(coverage)
+            .reduce((a,e)=>a+e.experiments,0);
+          const ranked=invented.map(inv=>{
+            const e=coverage[inv.id];
+            const families=Object.keys(e.families).length;
+            const score=inv.novelty
+              +2*Math.sqrt(Math.log(total+2)/(e.experiments+1))
+              +(families===0?1:1/(1+families))
+              +0.5*Math.min(e.findings,3)+inv.tiebreak*1e-9;
+            return{inv,score,experimentsBefore:e.experiments,
+              familiesBefore:families,findingsBefore:e.findings};
+          }).sort((a,b)=>b.score-a.score);
+          const{inv,score}=ranked[0];
+          const chunk=Math.min(budget-spent,
+            Math.ceil((budget-spent)/(rounds-round)));
+          let roundFindings=0;
+          for(let i=0;i<chunk;i++,spent++){
+            const ex=await synthExperiment(inv,r,ctx);
+            if(ex.vacuous){vacuous++;continue;}
+            searched[inv.id]??={experiments:0,families:{}};
+            searched[inv.id].experiments++;
+            searched[inv.id].families[ex.family]=
+              (searched[inv.id].families[ex.family]??0)+1;
+            coverage[inv.id].experiments++;
+            coverage[inv.id].families[ex.family]=
+              (coverage[inv.id].families[ex.family]??0)+1;
+            if(!ex.agree){
+              const pred=async p=>!(await synthExperiment(inv,rng(7),ctx,p)).agree;
+              const shrunk=await shrink(ex.program,pred,24);
+              const again1=await synthExperiment(inv,rng(7),ctx,shrunk.program);
+              const again2=await synthExperiment(inv,rng(7),ctx,shrunk.program);
+              const confirmed=!again1.agree&&!again2.agree;
+              const finding={invariant:inv.id,domain:inv.domain,
+                relation:inv.relation,surface:inv.surface,
+                inventedByLoop:true,selectedByLoop:true,round,
+                family:ex.family,
+                classification:confirmed?"CONFIRMED":"REJECTED",
+                program:shrunk.program,shrinkSteps:shrunk.shrinkSteps,
+                detail:again1.detail};
+              if(confirmed){
+                if(!findings.some(f=>f.invariant===inv.id&&
+                    f.program===shrunk.program))findings.push(finding);
+                coverage[inv.id].findings++;roundFindings++;}
+              else rejected.push(finding);
+            }
+          }
+          selectionLog.push({round,invariant:inv.id,domain:inv.domain,
+            relation:inv.relation,surface:inv.surface,score,
+            reason:"loop-instantiated invariant selected by novelty+coverage UCB",
+            experimentsBefore:ranked[0].experimentsBefore,
+            familiesBefore:ranked[0].familiesBefore,
+            findingsBefore:ranked[0].findingsBefore,
+            experimentsRun:chunk,findings:roundFindings,
+            runnerUp:ranked[1]?.inv.id??null});
+        }
+      }finally{fs.rmSync(dir,{recursive:true,force:true});}
+      const unknowns=[];
+      for(const inv of invented){
+        if(findings.some(f=>f.invariant===inv.id))continue;
+        const total=coverage[inv.id].experiments;
+        unknowns.push({invariant:inv.id,domain:inv.domain,
+          classification:total===0?"UNKNOWN-unsearched"
+            :"UNKNOWN-searched-no-counterexample",
+          reason:total===0
+            ?"Loop invented this invariant but did not select it within budget."
+            :`${total} generated experiments against this loop-instantiated invariant found no counterexample; absence in searched space is not proof.`,
+          searchedSpace:{experiments:total,families:coverage[inv.id].families},
+          nextExperiment:`Re-run strong loop with larger budget/new seed (cheapest: budget ${budget*4}, seed ${seed+1}); loop re-ranks invented invariants from this coverage.`,
+          cost:`${budget*4} experiments`,expiry:"any source change"});
+      }
+      unknowns.push({invariant:"ALL",classification:"UNKNOWN-unsearched",
+        reason:"Relation algebra and program generators are human-designed; relations/surfaces outside the algebra are unsearched. Loop invents invariant instances and selects domains, it does not invent new relation kinds.",
+        searchedSpace:{experiments:0,families:{}},
+        nextExperiment:"Widen the relation algebra by one relation kind, then let the loop re-synthesize and re-rank.",
+        cost:"one relation kind per run",expiry:"any source change"});
+      unknowns.push({invariant:"INV-HOLD",classification:"UNKNOWN-host-trust",
+        reason:"Capability labels are host-declared; a host mislabelling a destructive tool cannot be detected from inside the runtime.",
+        searchedSpace:{experiments:0,families:{}},
+        nextExperiment:"Host-side capability attestation audit.",
+        cost:"outside runtime",expiry:"any host change"});
+      const report={investigator:"jerusalem-strong-autonomous-investigator",
+        mode:"strong-autonomous-synthesis",seed,budget,rounds,
+        experimentsRun:spent,vacuousExperiments:vacuous,
+        inventedInvariants:invented.map(({tiebreak,...rest})=>rest),
+        selectionLog,coverageBefore,coverageAfter:coverage,
+        searchedSpace:searched,findings,rejected,unknowns,
+        autonomyBound:"Loop instantiated and ranked human-authored surface-relation pairs (domains outside the human catalogue) and selected domains itself with no clues/planted defects; pairs, relation algebra and generators human-designed. Strong autonomous discovery is established only for a CONFIRMED finding here that an independent refuter reproduces on original code; otherwise UNKNOWN.",
+        verdict:findings.length?"CONFIRMED-FINDINGS"
+          :"UNKNOWN-searched-no-counterexample"};
+      report.evidenceHash=sha(canonical(report));
+      return report;
+    }};
+}
+export function investigateStrongly(opts){
+  return createStrongAutonomousInvestigator(opts).run();
+}

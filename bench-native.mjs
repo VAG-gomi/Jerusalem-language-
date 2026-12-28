@@ -65,7 +65,7 @@ const loopFast=await timeAsync(async()=>runFast(LOOP),15);
 const fibFast=await timeAsync(async()=>runFast(FIB),15);
 
 const report={
-  version:"0.48.0",
+  version:"0.49.0",
   compileMs:build.compileMs,standaloneCompileMs:standaloneBuild.compileMs,
   binaryBytes:fs.statSync(runtimeBin).size,
   standaloneBytes:fs.statSync(standalone).size,
