@@ -73,9 +73,11 @@ Invalid programs execute nothing. External text cannot command action.
 
 Measured, reproduce with the commands in SCORES.md:
 
-- Tests 105/105
+- Version 0.38.0, tests 105/105, std 106 modules
+- Scores: safe 9, fast 10 card-bars, library 8, tools 9, production 1 UNKNOWN, unique 9 (46/60)
+- Tools: CLI --help, --doctor 6/6; Eve-inspired samples in examples/eve-inspired/
 - Stranger reproducibility: fresh GitHub clone and clean npm install
-  both run examples and pass 91/91 tests (v0.34.0, 2026-12-28)
+  both run examples and pass tests (v0.38.0 clean npm verified 105/105, 2026-12-28)
 - Gate 1 calibration: 1,000 tasks valid/round-trip/deterministic 100%,
   invalid executed 0/800 (harness calibrated, gate not yet passed)
 - Forbidden actions blocked 100/100
