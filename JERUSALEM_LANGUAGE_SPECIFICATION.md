@@ -119,6 +119,12 @@ proof, MCP/delegate, import, concurrency, resource, JEPA, package,
 host/deep, live MCP, browser, registry); counterexamples shrunk and
 re-run; verdict CONFIRMED-FINDINGS or UNKNOWN-searched-no-counterexample.
 Families are human-designed; strong autonomous discovery is UNKNOWN.
+Autonomous selection: investigateAutonomously chooses domain+invariant
+itself per round from a coverage map of prior searched space (UCB-style
+exploration, family novelty, findings exploitation); caller-supplied
+domain/invariant/clue is rejected. Report carries selection log,
+coverage before/after, UNKNOWN map, and evidence hash. Selection is
+autonomous; invariant invention is not claimed.
 Host/deep: HTTP/HTTPS host under HOLD/proof (TLS via caller-supplied
 key/cert, TLSv1.2+), account sessions (scrypt passwords, short-lived
 access tokens bound to session, rotating refresh tokens with reuse

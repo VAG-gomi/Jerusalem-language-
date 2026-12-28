@@ -25,7 +25,7 @@ export {createSession,DEFAULT_HEADER} from "./session.mjs";
 export {runFast,runAuto,warmFast} from "./fast.mjs";
 export {createFacts} from "./facts.mjs";
 export {doctor} from "./doctor.mjs";
-export {createInvestigator,investigate,INVARIANTS,UNKNOWN_TAXONOMY,shrink} from "./investigator.mjs";
+export {createInvestigator,investigate,createAutonomousInvestigator,investigateAutonomously,coverageMap,selectInvariant,INVARIANTS,UNKNOWN_TAXONOMY,shrink} from "./investigator.mjs";
 export {checkTypes} from "./types.mjs";
 export {createHttpHost,createFileDb,renderUi,trainLinear,trainLogistic,trainClassifier,signAuthToken,verifyAuthToken,createAccountStore,runInWorker} from "./host.mjs";
 export {trainDecisionTree,trainRandomForest,trainMlp,evaluateClassifier,trainTestSplit,crossValidate} from "./ml.mjs";

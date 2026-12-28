@@ -1182,3 +1182,179 @@ export function createInvestigator({budget=60,seed=1,useC=true}={}){
     }};
 }
 export function investigate(opts){return createInvestigator(opts).run();}
+
+
+// --- Autonomous selection layer -------------------------------------------
+// The loop itself selects which domain+invariant to investigate next, from
+// a coverage map built out of prior searched space. No domain, invariant,
+// defect location, or clue is accepted from the caller: supplying one is an
+// error, so selection evidence cannot be steered. The invariant catalogue
+// and experiment families remain human-designed (honest bound); what is
+// autonomous here is the choice of where to look next, round by round,
+// updated from the loop's own coverage and findings.
+export function coverageMap(prior=[]){
+  const reports=Array.isArray(prior)?prior:[prior];
+  const map={};
+  for(const inv of INVARIANTS)map[inv.id]={invariant:inv.id,domain:inv.domain,
+    experiments:0,families:{},findings:0};
+  for(const rep of reports){
+    if(!rep||typeof rep!=="object")continue;
+    const searched=rep.searchedSpace??rep.coverageAfter??rep;
+    for(const inv of INVARIANTS){
+      const s=searched?.[inv.id];if(!s)continue;
+      map[inv.id].experiments+=s.experiments??0;
+      for(const[f,n]of Object.entries(s.families??{}))
+        map[inv.id].families[f]=(map[inv.id].families[f]??0)+n;
+    }
+    for(const f of rep.findings??[])if(map[f.invariant])map[f.invariant].findings++;
+  }
+  return map;
+}
+
+// UCB-style score: exploration bonus for under-searched invariants,
+// novelty for few families seen, exploitation bonus where findings already
+// appeared. Deterministic; seed only breaks exact ties.
+export function selectInvariant(coverage,seed=1){
+  const entries=Object.values(coverage);
+  const total=entries.reduce((a,e)=>a+e.experiments,0);
+  const r=rng((seed^0x9e3779b9)>>>0);
+  const scored=entries.map(e=>{
+    const families=Object.keys(e.families).length;
+    const exploration=2*Math.sqrt(Math.log(total+2)/(e.experiments+1));
+    const novelty=families===0?1:1/(1+families);
+    const exploitation=0.5*Math.min(e.findings,3);
+    const score=exploration+novelty+exploitation+r()*1e-9;
+    return{invariant:e.invariant,domain:e.domain,score,
+      reason:e.experiments===0?"unsearched domain selected by loop"
+        :e.findings>0?"under-searched with prior findings; exploit+explore"
+        :"least-covered domain selected by loop",
+      experimentsBefore:e.experiments,familiesBefore:families,
+      findingsBefore:e.findings};
+  }).sort((a,b)=>b.score-a.score);
+  return{selected:scored[0],ranking:scored};
+}
+
+const EXPERIMENT_FNS={
+  "INV-PARITY":(r,i,ctx)=>parityExperiment(r,i,ctx.dir,ctx.useC),
+  "INV-HOLD":(r,i)=>holdExperiment(r,i),
+  "INV-PROOF":(r,i)=>proofExperiment(r,i),
+  "INV-MCP-DELEGATE":(r,i)=>mcpDelegateExperiment(r,i),
+  "INV-IMPORT":(r,i,ctx)=>importExperiment(r,i,ctx.dir),
+  "INV-CONCURRENCY":(r,i)=>concurrencyExperiment(r,i),
+  "INV-RESOURCE":(r,i)=>resourceExperiment(r,i),
+  "INV-JEPA":(r,i)=>jepaExperiment(r,i),
+  "INV-PACKAGE":(r,i,ctx)=>packageExperiment(r,i,ctx.dir),
+  "INV-HOST":(r,i,ctx)=>hostExperiment(r,i,ctx.dir),
+  "INV-LIVE-MCP":(r,i,ctx)=>liveMcpExperiment(r,i,ctx.liveCtx),
+  "INV-BROWSER":(r,i)=>browserExperiment(r,i),
+  "INV-REGISTRY":(r,i,ctx)=>registryExperiment(r,i,ctx.dir),
+};
+
+export function createAutonomousInvestigator(opts={}){
+  const{budget=120,seed=1,useC=true,rounds=6,priorCoverage=[]}=opts;
+  if(opts.domain!==undefined||opts.invariant!==undefined||opts.clue!==undefined)
+    throw new Error("autonomous investigator selects its own domain+invariant; clues are not accepted");
+  if(!Number.isInteger(budget)||budget<10)throw new Error("budget must be an integer >= 10");
+  if(!Number.isInteger(rounds)||rounds<1)throw new Error("rounds must be an integer >= 1");
+  return{
+    invariants:INVARIANTS,
+    async run(){
+      const r=rng(seed);
+      const dir=fs.mkdtempSync(path.join(os.tmpdir(),"jerusalem-autonomous-"));
+      const coverageBefore=coverageMap(priorCoverage);
+      const coverage=coverageMap(priorCoverage);
+      const findings=[],rejected=[],searched={},selectionLog=[];
+      const liveCtx={client:null};
+      let spent=0;
+      try{
+        for(let round=0;round<rounds&&spent<budget;round++){
+          const{selected,ranking}=selectInvariant(coverage,seed+round);
+          const chunk=Math.min(budget-spent,
+            Math.ceil((budget-spent)/(rounds-round)));
+          const inv=selected.invariant;
+          let roundFindings=0;
+          for(let i=0;i<chunk;i++,spent++){
+            const ex=await EXPERIMENT_FNS[inv](r,spent,{dir,useC,liveCtx});
+            searched[inv]??={experiments:0,families:{}};
+            searched[inv].experiments++;
+            searched[inv].families[ex.family]=(searched[inv].families[ex.family]??0)+1;
+            coverage[inv].experiments++;
+            coverage[inv].families[ex.family]=(coverage[inv].families[ex.family]??0)+1;
+            if(!ex.agree){
+              let finding;
+              if(inv==="INV-PARITY"&&!ex.jsAgree){
+                const pred=async p=>{const a=await interpOutcome(p),b=jsOutcome(p);
+                  return(a.status==="DONE")!==(b.status==="DONE")||
+                    (a.status==="DONE"&&JSON.stringify(a.output)!==JSON.stringify(b.output));};
+                const shrunk=await shrink(ex.program,pred);
+                const a2=await interpOutcome(shrunk.program),b2=jsOutcome(shrunk.program);
+                const still=(a2.status==="DONE")!==(b2.status==="DONE")||
+                  (a2.status==="DONE"&&JSON.stringify(a2.output)!==JSON.stringify(b2.output));
+                finding={invariant:inv,family:ex.family,
+                  classification:still?"CONFIRMED":"REJECTED",
+                  program:shrunk.program,shrinkSteps:shrunk.shrinkSteps,
+                  interp:ex.interp,js:ex.js,c:ex.c,selectedByLoop:true,round};
+              }else{
+                finding={invariant:inv,family:ex.family,classification:"CONFIRMED",
+                  program:ex.program??null,status:ex.status??null,
+                  called:ex.called??null,output:ex.output??null,
+                  detail:ex.detail??null,held:ex.held??null,
+                  capability:ex.capability??null,genuine:ex.genuine??null,
+                  acceptedMutations:ex.acceptedMutations??null,
+                  shrinkSteps:0,minimal:ex.detail?.minimal??null,
+                  selectedByLoop:true,round};
+              }
+              if(finding.classification==="CONFIRMED"){
+                findings.push(finding);coverage[inv].findings++;roundFindings++;
+              }else rejected.push(finding);
+            }
+          }
+          selectionLog.push({round,invariant:inv,domain:selected.domain,
+            score:selected.score,reason:selected.reason,
+            experimentsBefore:selected.experimentsBefore,
+            familiesBefore:selected.familiesBefore,
+            findingsBefore:selected.findingsBefore,
+            experimentsRun:chunk,findings:roundFindings,
+            runnerUp:ranking[1]?.invariant??null});
+        }
+        liveCtx.client?.close();
+      }finally{fs.rmSync(dir,{recursive:true,force:true});}
+
+      const unknowns=[];
+      for(const inv of INVARIANTS){
+        if(findings.some(f=>f.invariant===inv.id))continue;
+        const total=coverage[inv.id].experiments;
+        unknowns.push({invariant:inv.id,
+          classification:total===0?"UNKNOWN-unsearched":"UNKNOWN-searched-no-counterexample",
+          reason:total===0
+            ?"Loop did not select this domain within budget and no prior coverage exists."
+            :`${total} generated experiments (prior + loop-selected) found no counterexample; absence in searched space is not proof.`,
+          searchedSpace:{experiments:total,families:coverage[inv.id].families},
+          nextExperiment:`Re-run autonomous loop with larger budget/new seed; loop will re-rank from this coverage map (cheapest: budget ${budget*4}, seed ${seed+1}).`,
+          cost:`${budget*4} experiments`,expiry:"any source change"});
+      }
+      unknowns.push({invariant:"INV-HOLD",classification:"UNKNOWN-host-trust",
+        reason:"Capability labels are host-declared; a host mislabelling a destructive tool cannot be detected from inside the runtime.",
+        searchedSpace:{experiments:0,families:{}},nextExperiment:"Host-side capability attestation audit.",
+        cost:"outside runtime",expiry:"any host change"});
+      unknowns.push({invariant:"INV-PARITY",classification:"UNKNOWN-undecidable-subset",
+        reason:"C backend covers an integer/bool subset; explicit rejection outside it is documented behaviour, not parity.",
+        searchedSpace:{experiments:0,families:{}},nextExperiment:"Widen C subset or keep explicit rejection documented.",
+        cost:"backend work",expiry:"any C backend change"});
+      unknowns.push({invariant:"ALL",classification:"UNKNOWN-unsearched",
+        reason:"Invariant catalogue and experiment families are human-designed; future surfaces and new invariant shapes are unsearched until families are added. Loop selects domain+invariant autonomously, it does not invent invariants.",
+        searchedSpace:{experiments:0,families:{}},nextExperiment:"Add generator families/invariant shapes for one unsearched surface, then let loop re-rank.",
+        cost:"one family per run",expiry:"any source change"});
+
+      const report={investigator:"jerusalem-autonomous-investigator",
+        mode:"autonomous-selection",seed,budget,rounds,
+        experimentsRun:spent,invariants:INVARIANTS.map(i=>i.id),
+        selectionLog,coverageBefore,coverageAfter:coverage,
+        searchedSpace:searched,findings,rejected,unknowns,
+        autonomyBound:"Loop selected domain+invariant itself from coverage map with no clues/planted defects; invariant catalogue and families human-designed, so strong autonomous discovery remains UNKNOWN unless a reproducible original-code defect is confirmed here and independently reproduced.",
+        verdict:findings.length?"CONFIRMED-FINDINGS":"UNKNOWN-searched-no-counterexample"};
+      report.evidenceHash=sha(canonical(report));
+      return report;
+    }};
+}
+export function investigateAutonomously(opts){return createAutonomousInvestigator(opts).run();}

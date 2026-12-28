@@ -1,6 +1,15 @@
 # Changelog
 
 ## Unreleased
+Strong-autonomy selection: investigateAutonomously/coverageMap/
+selectInvariant — loop selects own domain+invariant from coverage map
+(UCB exploration + family novelty + findings exploitation), caller
+clues/domain steering rejected, selection log + UNKNOWN map +
+evidence hash. Runs: budget 480 seed 71, 12 self-selected rounds,
+0 findings; budget 240 seed 72 with prior coverage selected the sole
+unsearched domain (INV-PACKAGE) first, 0 findings. Bounds: invariant
+catalogue/families human-designed, loop does not invent invariants —
+strong autonomous discovery and production remain UNKNOWN. Tests 185/185.
 TLS/accounts: createHttpHost tls {key,cert} HTTPS option (TLSv1.2+);
 createAccountStore register/login, scrypt passwords, rotating refresh
 with reuse detection, logout/revoke-all, expiry, optional file store;
