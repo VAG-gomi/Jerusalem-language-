@@ -11,6 +11,9 @@ Correctness
   tokens 390 vs English+MCP 2371, ratio 0.164 PASS bounded
   (verbose English template caveat; self-run, not independent proof);
   earns independent 200-task test, set burned (2026-12-28)
+- 200-task run: success 200/200, proof 200/200, doubt 40/40,
+  tokens 3326 vs terse English+MCP 10238, ratio 0.325 PASS bounded
+  (self-run generated families, not independent proof) (2026-12-28)
 - Stranger reproducibility v0.34.0: clean npm install ships tests,
   examples DONE, package npm test 91/91 pass (2026-12-28)
 - Gate 1 calibration: 1000 tasks/20 domains, valid 100%, round-trip 100%,
