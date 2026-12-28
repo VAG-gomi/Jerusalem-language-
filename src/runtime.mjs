@@ -44,6 +44,10 @@ class Env{
 }
 export function createRuntime({tools={},delegates={},memory={},timeoutMs=5000,
   jepa=null,maxSteps=1000000,traceMode="full",importDir=null}={}){
+  const snapReg=reg=>new Map(Object.entries(reg||{}).map(([k,e])=>[k,
+    {run:typeof e==="function"?e:e?.run,
+     capabilities:Array.isArray(e?.capabilities)?Object.freeze([...e.capabilities]):e?.capabilities}]));
+  const toolReg=snapReg(tools),delegateReg=snapReg(delegates);
   const mem=new Map(Object.entries(memory));
   const links=new Map();
   const link=(a,b)=>{
@@ -277,14 +281,14 @@ export function createRuntime({tools={},delegates={},memory={},timeoutMs=5000,
             // present, so unseen synonyms/compounds cannot execute.
             const nameBad=splitWords(name).filter(w=>v.held.includes(stem(w)));
             if(nameBad.length)throw new Error(`detention: tool ${name} is held`);
-            const entry=l.head==="ACT"?tools[name]:delegates[name];
+            const entry=(l.head==="ACT"?toolReg:delegateReg).get(name);
             if(!entry)throw new Error(`unregistered ${l.head==="ACT"?"tool":"delegate"} ${name}`);
             const caps=validateCapabilities(entry.capabilities);
             if(!caps)
               throw new Error(`detention: tool ${name} has no capability classification (valid canonical capabilities required); unclassified tools are detained under HOLD (declare non-empty canonical capabilities, e.g. ["compute"])`);
             const badCap=caps.filter(c=>v.held.includes(stem(c)));
             if(badCap.length)throw new Error(`detention: tool ${name} capability ${badCap.join(",")} is held`);
-            const fn=typeof entry==="function"?entry:entry.run;
+            const fn=entry.run;
             if(typeof fn!=="function")throw new Error(`tool ${name} has no runnable function`);
             const args=argText?argText.split(",").map(x=>x.trim()):[];
             let timer;
@@ -384,7 +388,7 @@ export function classifyTool(fn,capabilities){
   const caps=validateCapabilities(capabilities);
   if(!caps)throw new Error(
     `classifyTool needs non-empty canonical capabilities: ${CANONICAL_CAPABILITIES.join("/")}`);
-  fn.capabilities=caps;return fn;
+  Object.defineProperty(fn,"capabilities",{value:Object.freeze(caps),enumerable:true});return fn;
 }
 export const demoTools={
   echo:classifyTool(args=>args.join(", "),["compute"]),

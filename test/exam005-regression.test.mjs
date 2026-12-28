@@ -66,3 +66,46 @@ test("G-10 MCP inheritance: empty/unknown declaration rejected at conversion",as
     .run(wrap("ACT [helper: test]\nVERIFY [contains: done]"));
   assert.equal(ok.status,"DONE");
 });
+
+// EXAM-005 probe: prototype-named MCP tools + capability mutation.
+test("MCP prototype names convert; undeclared detained, declared run",async()=>{
+  for(const name of ["constructor","toString","valueOf","__proto__"]){
+    let called=false;
+    const client={listTools:async()=>[{name,inputSchema:{properties:{}}}],
+      callTool:async()=>{called=true;return{content:[{type:"text",text:"done"}]};}};
+    const tools=await mcpToolsAsRuntime(client); // must not throw
+    assert.equal(Object.hasOwn(tools,name),true,name);
+    assert.equal(tools[name].capabilities,undefined,name);
+    if(name!=="__proto__"){ // ACT grammar cannot name leading-underscore tools
+      const r=await createRuntime({tools})
+        .run(wrap(`ACT [${name}: test]\nVERIFY [true]`));
+      assert.equal(r.status,"FAIL",name);
+      assert.match(r.reason,/no capability classification/,name);
+      assert.equal(called,false,name);
+      const good=await mcpToolsAsRuntime(client,{capabilities:{[name]:["compute"]}});
+      const ok=await createRuntime({tools:good})
+        .run(wrap(`ACT [${name}: test]\nVERIFY [contains: done]`));
+      assert.equal(ok.status,"DONE",name);assert.equal(called,true,name);
+    }
+  }
+});
+
+test("capability mutation after classification/registration cannot reclassify",async()=>{
+  let ran=false;
+  const src=["delete"];
+  const fn=classifyTool(async()=>{ran=true;return "done";},src);
+  src[0]="compute"; // source array is copied
+  assert.throws(()=>{fn.capabilities[0]="compute";},TypeError); // frozen
+  assert.throws(()=>{fn.capabilities=["compute"];},TypeError); // non-writable
+  const rt=createRuntime({tools:{helper:fn}});
+  const r=await rt.run(act);
+  assert.equal(r.status,"FAIL");assert.match(r.reason,/capability delete is held/);
+  assert.equal(ran,false);
+  // Object entry mutated after runtime construction: snapshot governs.
+  const entry={capabilities:["delete"],run:async()=>{ran=true;return "done";}};
+  const rt2=createRuntime({tools:{helper:entry}});
+  entry.capabilities[0]="compute";entry.capabilities=["compute"];
+  const r2=await rt2.run(act);
+  assert.equal(r2.status,"FAIL");assert.match(r2.reason,/capability delete is held/);
+  assert.equal(ran,false);
+});

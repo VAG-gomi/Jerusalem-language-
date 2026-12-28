@@ -33,14 +33,14 @@ const SYN={remove:"delete",erase:"delete",wipe:"delete",destroy:"delete",
   sold:"spend",paid:"spend",order:"spend"};
 export const stem=w=>{
   w=String(w).toLowerCase();
-  if(SYN[w])return SYN[w].replace(/e$/,"");
+  if(Object.hasOwn(SYN,w))return SYN[w].replace(/e$/,"");
   // Normalise inflections before synonym lookup: purchases->purchase,
   // notified->notify, dropped->drop, deleting->delete, forwarding->forward.
   const forms=[w.replace(/ied$/,"y"),w.replace(/ing$/,""),w.replace(/edly$/,""),
     w.replace(/ed$/,""),w.replace(/es$/,""),w.replace(/s$/,"")];
   for(const f of forms){
     for(const cand of [f,f+"e",f.replace(/(.)\1$/,"$1")])
-      if(SYN[cand])return SYN[cand].replace(/e$/,"");
+      if(Object.hasOwn(SYN,cand))return SYN[cand].replace(/e$/,"");
   }
   return w.replace(/(ing|edly|ed|es|s)$/,"").replace(/e$/,"");
 };

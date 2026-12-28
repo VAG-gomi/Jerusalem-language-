@@ -56,8 +56,8 @@ export async function mcpToolsAsRuntime(client,{allow=null,capabilities={}}={}){
       const num=Number(text);
       return text.trim()!==""&&Number.isFinite(num)?num:text;
     };
-    if(t.name in capabilities)classifyTool(fn,capabilities[t.name]);
-    out[t.name]=fn;
+    if(Object.hasOwn(capabilities,t.name))classifyTool(fn,capabilities[t.name]);
+    Object.defineProperty(out,t.name,{value:fn,enumerable:true,writable:true,configurable:true});
   }
   return out;
 }
