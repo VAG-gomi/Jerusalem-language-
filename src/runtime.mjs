@@ -10,14 +10,20 @@ import {evalExpr,evalExprSync} from "./expr.mjs";
 // (SET/WHEN/ELSE/LOOP/FN/RETURN/PRINT) + JEPA verbs. Only registered tools
 // can run; the language itself has no hands. Hash-chained trace proof.
 const sha=s=>createHash("sha256").update(s).digest("hex");
-export function verifyTrace(trace){
+export function verifyTrace(trace,proof=null){
+  // EXAM-001 F-05: empty/truncated traces must not verify. With a proof,
+  // the last hash must equal it; without one, only a complete trace
+  // (ending REPORT/STOP) verifies, so truncation is detected either way.
+  if(!Array.isArray(trace)||trace.length===0)return false;
   let prev="GENESIS";
   for(const [i,e] of trace.entries()){
-    if(e.i!==i||e.prev!==prev)return false;
+    if(!e||e.i!==i||e.prev!==prev)return false;
     if(e.hash!==sha(`${prev}|${i}|${e.head}|${e.frame}|${e.result??""}`))return false;
     prev=e.hash;
   }
-  return true;
+  if(proof!==null&&proof!==undefined)return prev===proof;
+  const lastHead=trace[trace.length-1].head;
+  return lastHead==="REPORT"||lastHead==="STOP";
 }
 class Env{
   constructor(parent=null){this.vars=new Map();this.parent=parent;}
@@ -343,7 +349,7 @@ export function createRuntime({tools={},delegates={},memory={},timeoutMs=5000,
     catch(e){status="FAIL";reason=e.message;}
     return {status,reason,trace,proof:prev,results,output,steps,
       vars:Object.fromEntries(globalEnv.vars),
-      memory:Object.fromEntries(mem),traceValid:verifyTrace(trace)};
+      memory:Object.fromEntries(mem),traceValid:verifyTrace(trace,prev)};
   }
   return {run,
     snapshot:()=>({memory:Object.fromEntries(mem),

@@ -9,20 +9,38 @@ const STD_DIR=path.join(path.dirname(fileURLToPath(import.meta.url)),"..","std")
 // Reference interpreter stays truth; codegen must match it identically.
 const PROG=new Set(["SET","WHEN","ELSE","LOOP","END","FN","RETURN","PRINT","LIST","PUSH","SETAT","MODULE","RECORD","SETF"]);
 const SKIP=new Set(["ASL","GOAL","HOLD","REPORT","JSD","CONTEXT","TARGET","COST"]);
-let paramScope=new Set();
+// EXAM-001 F-01/F-03/F-08: codegen must match interpreter semantics:
+// unknown variables/functions and wrong arity throw, FN locals do not
+// leak, nested FN has its own frame, &&/|| yield booleans.
+let scopeStack=[];
+const curFrame=()=>scopeStack[scopeStack.length-1]||null;
+function readVar(name){
+  const f=curFrame();
+  if(f&&f.params.has(name))return `__p_${name}`;
+  if(f&&f.locals.has(name))return `__chk(__l_${name},${JSON.stringify(name)})`;
+  return `__getv(${JSON.stringify(name)})`;
+}
+function writeVar(name){
+  const f=curFrame();
+  if(f&&f.params.has(name))return `__p_${name}`;
+  if(f&&f.locals.has(name))return `__l_${name}`;
+  return `__v.${name}`;
+}
 function exprJs(src){
   const gen=n=>{
     if("lit"in n)return JSON.stringify(n.lit);
-    if(n.var)return paramScope.has(n.var)?`__p_${n.var}`:`__v.${n.var}`;
+    if(n.var)return readVar(n.var);
     if(n.call){
       if(n.call==="get")return `__get(${gen(n.args[0])},${gen(n.args[1])})`;
       if(n.call==="getf")return `__getf(${gen(n.args[0])},${gen(n.args[1])})`;
       if(n.call==="len")return `(${gen(n.args[0])}).length`;
       if(n.call==="sum")return `(${gen(n.args[0])}).reduce((a,x)=>a+Number(x),0)`;
       if(n.call in BUILTINS)return `__b.${n.call}(${n.args.map(gen).join(",")})`;
-      return `${n.call.replace(".","_")}(${n.args.map(gen).join(",")})`;}
+      return `__call(${JSON.stringify(n.call)},[${n.args.map(gen).join(",")}])`;}
     if(n.op==="neg")return `(-${gen(n.l)})`;
     if(n.op==="not")return `(!${gen(n.l)})`;
+    if(n.op==="&&")return `(Boolean(${gen(n.l)}) && Boolean(${gen(n.r)}))`;
+    if(n.op==="||")return `(Boolean(${gen(n.l)}) || Boolean(${gen(n.r)}))`;
     const op=n.op==="=="?"===":n.op==="!="?"!==":n.op;
     if(n.op==="+")return `__add(${gen(n.l)},${gen(n.r)})`;
     if(n.op==="/"||n.op==="%")
@@ -61,6 +79,7 @@ export function compileToJs(text,{maxSteps=10000000,importDir=null}={}){
     }).join("\n");
   };
   text=expand(text,new Set());
+  scopeStack=[];
   const v=validate(text);
   if(v.verdict!=="PASS")throw new Error("gate blocked: "+v.reason);
   const out=[BUILTIN_JS,"const __out=[];const __v={};let __steps=0;",
@@ -69,8 +88,15 @@ export function compileToJs(text,{maxSteps=10000000,importDir=null}={}){
     'const __div=(a,b,op)=>{if(b===0)throw new Error(op==="/"?"division by zero":"modulo by zero");return op==="/"?a/b:a%b;};',
     'const __get=(a,i)=>{if(i<0||i>=a.length)throw new Error(`index ${i} out of bounds len ${a.length}`);return a[i];};',
     'const __setat=(a,i,v)=>{if(i<0||i>=a.length)throw new Error(`index ${i} out of bounds len ${a.length}`);a[i]=v;};',
-    'const __getf=(o,f)=>{if(!(f in o))throw new Error(`no field ${f}`);return o[f];};'];
-  let depth=0;const blocks=[];let moduleName=null;
+    'const __getf=(o,f)=>{if(!(f in o))throw new Error(`no field ${f}`);return o[f];};',
+    'const __UNDEF=Symbol("undef");',
+    'const __getv=n=>{if(!(n in __v))throw new Error(`unknown variable ${n}`);return __v[n];};',
+    'const __chk=(v,n)=>{if(v===__UNDEF)throw new Error(`unknown variable ${n}`);return v;};',
+    'const __fns={};',
+    'const __call=(name,args)=>{const e=__fns[name];if(!e)throw new Error(`unknown function ${name}`);'+
+    'if(args.length!==e.arity)throw new Error(`${name} expects ${e.arity} args, got ${args.length}`);'+
+    'return e.fn(...args);};'];
+  let depth=0;const blocks=[];let moduleName=null;let loopSeq=0;
   const splitTop=s=>{const out=[];let d=0,cur="",q=null;
     for(const c of s){if(q){cur+=c;if(c===q)q=null;continue;}
       if(c==='"'||c==="'"){q=c;cur+=c;continue;}
@@ -78,7 +104,7 @@ export function compileToJs(text,{maxSteps=10000000,importDir=null}={}){
       if(c===","&&d===0){out.push(cur.trim());cur="";continue;}cur+=c;}
     if(cur.trim())out.push(cur.trim());return out;};
   const emit=s=>out.push("  ".repeat(depth)+s);
-  for(const l of v.ast.lines){
+  for(let li=0;li<v.ast.lines.length;li++){const l=v.ast.lines[li];
     if(SKIP.has(l.head))continue;
     if(l.head==="VERIFY"&&!/^last\s*==/.test(l.frame)&&!/^contains:/.test(l.frame)){
       emit(`if (!(${exprJs(l.frame)})) throw new Error("VERIFY failed");`);continue;}
@@ -86,38 +112,71 @@ export function compileToJs(text,{maxSteps=10000000,importDir=null}={}){
       throw new Error(`codegen does not cover ${l.head}; use interpreter`);
     switch(l.head){
       case "SET":{const m=l.frame.match(/^([a-z][a-z0-9_]*)\s*=\s*(.+)$/);
-        emit(`${paramScope.has(m[1])?"__p_"+m[1]:"__v."+m[1]} = ${exprJs(m[2])};`);break;}
+        emit(`${writeVar(m[1])} = ${exprJs(m[2])};`);break;}
       case "PRINT":emit(`__out.push(${exprJs(l.frame)});`);break;
       case "WHEN":emit(`if (${exprJs(l.frame)}) {`);depth++;blocks.push("WHEN");break;
       case "ELSE":depth--;emit("} else {");depth++;break;
       case "LOOP":{
         const m=l.frame.match(/^([a-z][a-z0-9_]*)\s+from\s+(.+)\s+to\s+(.+)$/);
-        if(m)emit(`for (__v.${m[1]} = ${exprJs(m[2])}; __v.${m[1]} <= ${exprJs(m[3])}; __v.${m[1]}++) { __cap();`);
+        if(m){// EXAM-001 F-02: interpreter fixes bound/counter at entry;
+          // body mutation of bound or loop var does not move the counter.
+          const id=loopSeq++,cur=`__cur${id}`,endVar=`__end${id}`,lv=writeVar(m[1]);
+          emit(`{ let ${cur} = Number(${exprJs(m[2])}), ${endVar} = Number(${exprJs(m[3])}); ${lv} = ${cur};`);
+          emit(`while (${cur} <= ${endVar}) { __cap(); ${lv} = ${cur};`);
+          depth++;blocks.push({loopFor:{cur,lv}});break;}
         else emit(`while (${exprJs(l.frame.replace(/^while\s+/,""))}) { __cap();`);
         depth++;blocks.push("LOOP");break;}
       case "MODULE":moduleName=l.frame.trim();blocks.push("MODULE");break;
       case "LIST":{const m=l.frame.match(/^([a-z][a-z0-9_]*)\s*=\s*(.*)$/);
         const items=m[2].trim()?splitTop(m[2]).map(exprJs):[];
-        emit(`__v.${m[1]} = [${items.join(",")}];`);break;}
+        emit(`${writeVar(m[1])} = [${items.join(",")}];`);break;}
       case "PUSH":{const parts=splitTop(l.frame);
-        emit(`__v.${parts[0]}.push(${exprJs(parts.slice(1).join(","))});`);break;}
+        emit(`${readVar(parts[0].trim())}.push(${exprJs(parts.slice(1).join(","))});`);break;}
       case "SETAT":{const parts=splitTop(l.frame);
-        emit(`__setat(__v.${parts[0]},${exprJs(parts[1])},${exprJs(parts.slice(2).join(","))});`);break;}
+        emit(`__setat(${readVar(parts[0].trim())},${exprJs(parts[1])},${exprJs(parts.slice(2).join(","))});`);break;}
       case "RECORD":{const m=l.frame.match(/^([a-z][a-z0-9_]*)\s*=\s*(.*)$/);
         const fields=m[2].trim()?splitTop(m[2]).map(part=>{
           const fm=part.match(/^([a-z][a-z0-9_]*)\s*:\s*(.+)$/);
           return `${fm[1]}:${exprJs(fm[2])}`;}):[];
-        emit(`__v.${m[1]} = {${fields.join(",")}};`);break;}
+        emit(`${writeVar(m[1])} = {${fields.join(",")}};`);break;}
       case "SETF":{const parts=splitTop(l.frame);
-        emit(`__v.${parts[0]}.${parts[1].trim()} = ${exprJs(parts.slice(2).join(","))};`);break;}
+        emit(`${readVar(parts[0].trim())}.${parts[1].trim()} = ${exprJs(parts.slice(2).join(","))};`);break;}
       case "FN":{const parts=l.frame.trim().split(/\s+/);
-        const fname=moduleName?`${moduleName}_${parts[0]}`:parts[0];
+        const inModule=moduleName&&scopeStack.length===0;
+        const fname=inModule?`${moduleName}_${parts[0]}`:parts[0];
+        const display=inModule?`${moduleName}.${parts[0]}`:parts[0];
+        const params=new Set(parts.slice(1)),locals=new Set();
+        // Pre-scan this FN's own locals (not nested FN/MODULE bodies):
+        // SET/LIST/RECORD targets and LOOP variables are FN-local in the
+        // interpreter and must not leak into __v (EXAM-001 F-03).
+        const scanStack=[];
+        for(let j=li+1;j<v.ast.lines.length;j++){const s=v.ast.lines[j];
+          if(scanStack.length===0&&s.head==="END")break;
+          if(["WHEN","LOOP","FN","MODULE"].includes(s.head)){
+            if(s.head==="LOOP"&&!scanStack.some(x=>x==="FN"||x==="MODULE")){
+              const lm0=s.frame.match(/^([a-z][a-z0-9_]*)\s+from\s+/);
+              if(lm0&&!params.has(lm0[1]))locals.add(lm0[1]);}
+            scanStack.push(s.head);continue;}
+          if(s.head==="END"){scanStack.pop();continue;}
+          if(scanStack.some(x=>x==="FN"||x==="MODULE"))continue;
+          const tm=s.frame.match(/^([a-z][a-z0-9_]*)\s*=/);
+          if(["SET","LIST","RECORD"].includes(s.head)&&tm&&!params.has(tm[1]))
+            locals.add(tm[1]);
+          const lm=s.head==="LOOP"&&s.frame.match(/^([a-z][a-z0-9_]*)\s+from\s+/);
+          if(lm&&!params.has(lm[1]))locals.add(lm[1]);
+        }
         emit(`function ${fname}(${parts.slice(1).map(p=>`__p_${p}`).join(",")}) {`);
-        paramScope=new Set(parts.slice(1));blocks.push("FN");break;}
+        for(const name of locals)
+          emit(`let __l_${name} = (${JSON.stringify(name)} in __v ? __v.${name} : __UNDEF);`);
+        scopeStack.push({params,locals});
+        blocks.push({fn:{fname,display,arity:parts.length-1}});break;}
       case "RETURN":emit(`return ${exprJs(l.frame)};`);break;
       case "END":{const kind=blocks.pop();
         if(kind==="MODULE"){moduleName=null;break;}
-        if(kind==="FN"){paramScope=new Set();emit("}");}
+        if(kind&&kind.fn){scopeStack.pop();emit("}");
+          emit(`__fns[${JSON.stringify(kind.fn.display)}] = {fn:${kind.fn.fname},arity:${kind.fn.arity}};`);}
+        else if(kind&&kind.loopFor){depth--;
+          emit(`${kind.loopFor.cur}++; ${kind.loopFor.lv} = ${kind.loopFor.cur}; } }`);}
         else {depth--;emit("}");}break;}
     }
   }

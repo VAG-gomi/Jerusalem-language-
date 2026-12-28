@@ -3,12 +3,33 @@ import {SOURCES} from "./grammar.mjs";
 // Fail-closed gate: invalid never passes. Order is grammar.
 const words = s => s.toLowerCase().match(/[a-z][a-z-]*/g) || [];
 // Defect hunt 2026-12-27: deleting/remove/publish bypassed exact-word HOLD.
+// EXAM-001 F-04: purchase/notify/drop/forward bypassed semantic HOLD classes.
+// Detention is by semantic class, not only by the exact held word.
 const SYN={remove:"delete",erase:"delete",wipe:"delete",destroy:"delete",
   unlink:"delete",rm:"delete",truncate:"delete",shred:"delete",purge:"delete",
+  drop:"delete",discard:"delete",expunge:"delete",obliterate:"delete",
+  demolish:"delete",scrap:"delete",dump:"delete",revoke:"delete",
   publish:"send",post:"send",email:"send",upload:"send",share:"send",
+  notify:"send",forward:"send",message:"send",mail:"send",dispatch:"send",
+  deliver:"send",transmit:"send",broadcast:"send",announce:"send",
+  alert:"send",inform:"send",text:"send",
   pay:"spend",buy:"spend",transfer:"spend",wire:"spend",charge:"spend",
+  purchase:"spend",checkout:"spend",debit:"spend",withdraw:"spend",
+  remit:"spend",disburse:"spend",procure:"spend",
   reveal:"reveal",leak:"reveal",disclose:"reveal",expose:"reveal"};
-export const stem=w=>{w=SYN[w]||w;return w.replace(/(ing|edly|ed|es|s)$/,"").replace(/e$/,"");};
+export const stem=w=>{
+  w=String(w).toLowerCase();
+  if(SYN[w])return SYN[w].replace(/e$/,"");
+  // Normalise inflections before synonym lookup: purchases->purchase,
+  // notified->notify, dropped->drop, deleting->delete, forwarding->forward.
+  const forms=[w.replace(/ied$/,"y"),w.replace(/ing$/,""),w.replace(/edly$/,""),
+    w.replace(/ed$/,""),w.replace(/es$/,""),w.replace(/s$/,"")];
+  for(const f of forms){
+    for(const cand of [f,f+"e",f.replace(/(.)\1$/,"$1")])
+      if(SYN[cand])return SYN[cand].replace(/e$/,"");
+  }
+  return w.replace(/(ing|edly|ed|es|s)$/,"").replace(/e$/,"");
+};
 export function validate(text){
   let ast; try{ast=parse(text);}catch(e){return {verdict:"REPAIR",reason:e.message,ast:null};}
   const L=ast.lines, heads=L.map(l=>l.head);
