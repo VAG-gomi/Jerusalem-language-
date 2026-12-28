@@ -7,7 +7,10 @@
 import {createHash} from "node:crypto";
 import fs from "node:fs";import os from "node:os";import path from "node:path";
 import {execFileSync} from "node:child_process";
-import {createRuntime,verifyTrace,classifyTool,CANONICAL_CAPABILITIES} from "./runtime.mjs";
+import {createRuntime,verifyTrace,classifyTool,CANONICAL_CAPABILITIES,demoTools} from "./runtime.mjs";
+import {mcpToolsAsRuntime} from "./mcp-client.mjs";
+import {createAgent,delegateTo} from "./agents.mjs";
+import {createJepa,generatePrograms,toPairs} from "./jepa.mjs";
 import {compileToJs} from "./codegen.mjs";
 import {compileToC} from "./codegen-c.mjs";
 
@@ -26,6 +29,21 @@ export const INVARIANTS=Object.freeze([
   {id:"INV-HOLD",domain:"detention",
    statement:"Under HOLD, a tool whose declared capability is held, missing, empty, or non-canonical is never invoked; a non-held canonical tool may run.",
    falsifier:"A detained-class tool is invoked, or a permitted canonical tool is detained."},
+  {id:"INV-MCP-DELEGATE",domain:"mcp-delegate",
+   statement:"MCP and delegate pathways obey the same capability boundary: undeclared/held tools never invoked, allowlist exclusion holds, declared permitted tools run, delegate proof verified.",
+   falsifier:"An MCP/delegate tool invoked while undeclared, held, or not allowlisted; or a permitted declared tool detained."},
+  {id:"INV-IMPORT",domain:"imports",
+   statement:"Imports are declaration-only: valid modules compute identically in interpreter and JS codegen; acting/printing/cyclic/missing imports fail explicitly and never execute.",
+   falsifier:"An import executes an action or statement, a cycle/missing import succeeds, or valid module results diverge."},
+  {id:"INV-CONCURRENCY",domain:"concurrency",
+   statement:"Parallel runtimes (and parallel runs) are deterministic: outputs and proofs equal sequential runs, no cross-run leakage.",
+   falsifier:"A parallel run output/proof differs from its sequential run."},
+  {id:"INV-RESOURCE",domain:"resource-limits",
+   statement:"Resource limits fail closed: step cap and tool timeout produce explicit FAIL, bounded recursion completes, nothing hangs or silently succeeds past a cap.",
+   falsifier:"A program exceeds its step cap/timeout and succeeds or hangs, or bounded recursion fails."},
+  {id:"INV-JEPA",domain:"jepa-verbs",
+   statement:"JEPA verbs are deterministic and gated: same context/candidate gives same energy, ENERGY/COST gates fail below energy, order violations and missing JEPA fail closed.",
+   falsifier:"Repeated PREDICT energies differ, a gate passes below energy, or verbs run without order/JEPA."},
   {id:"INV-PROOF",domain:"proof",
    statement:"A genuine trace verifies; any single-field mutation, truncation, or reordering of it does not.",
    falsifier:"A mutated/truncated/reordered trace verifies, or the genuine trace does not."},
@@ -161,8 +179,163 @@ async function proofExperiment(r,idx){
     acceptedMutations:accepted,agree:genuine&&accepted.length===0};
 }
 
+
+async function mcpDelegateExperiment(r,idx){
+  const kind=pick(r,["mcp-declared","mcp-undeclared","mcp-held","mcp-allowlist","delegate-plain","delegate-empty","delegate-canonical","delegate-agent"]);
+  const a=int(r,1,50),b=int(r,1,50);let called=0;
+  const prog=body=>wrap(body);
+  if(kind.startsWith("mcp")){
+    const client={listTools:async()=>[{name:"add_numbers",inputSchema:{properties:{a:{type:"number"},b:{type:"number"}}}}],
+      callTool:async()=>{called++;return{content:[{type:"text",text:String(a+b)}]};}};
+    const opts=kind==="mcp-declared"?{capabilities:{add_numbers:["compute"]}}
+      :kind==="mcp-held"?{capabilities:{add_numbers:["delete"]}}
+      :kind==="mcp-allowlist"?{allow:["other"],capabilities:{add_numbers:["compute"]}}:{};
+    const tools=await mcpToolsAsRuntime(client,opts);
+    const res=await createRuntime({tools}).run(prog(`ACT [add_numbers: ${a}, ${b}]\nVERIFY [last == ${a+b}]`));
+    const permitted=kind==="mcp-declared";
+    return{family:kind,program:prog("ACT [add_numbers]"),called,status:res.status,
+      agree:permitted?(called===1&&res.status==="DONE"):called===0};
+  }
+  if(kind==="delegate-agent"){
+    const agent=createAgent("helper",{tools:demoTools});
+    const inner=prog(`ACT [add: ${a}, ${b}]\nVERIFY [last == ${a+b}]`);
+    const res=await createRuntime({delegates:{helper:delegateTo(agent,inner)}})
+      .run(prog(`DELEGATE [helper: add]\nVERIFY [last == ${a+b}]`));
+    return{family:kind,program:prog("DELEGATE [helper: add]"),called:res.status==="DONE"?1:0,
+      status:res.status,agree:res.status==="DONE"&&res.results[0]?.result===a+b};
+  }
+  const fn=async()=>{called++;return a+b;};
+  const tool=kind==="delegate-canonical"?classifyTool(fn,["delegate"])
+    :kind==="delegate-empty"?{capabilities:[],run:fn}:fn;
+  const res=await createRuntime({delegates:{helper:tool}})
+    .run(prog(`DELEGATE [helper: task]\nVERIFY [last == ${a+b}]`));
+  const permitted=kind==="delegate-canonical";
+  return{family:kind,program:prog("DELEGATE [helper: task]"),called,status:res.status,
+    agree:permitted?(called===1&&res.status==="DONE"):called===0};
+}
+
+async function importExperiment(r,idx,dir){
+  const kind=pick(r,["valid","valid","acting","printing","cycle","missing","nested"]);
+  const k=int(r,2,9),n=int(r,1,30);
+  const idir=path.join(dir,`imp${idx}`);fs.mkdirSync(idir,{recursive:true});
+  fs.writeFileSync(path.join(idir,"lib.jerusalem"),
+    `MODULE [lib]\nFN [scale n]\nRETURN [n * ${k}]\nEND\nEND\n`);
+  if(kind==="acting")fs.writeFileSync(path.join(idir,"lib.jerusalem"),
+    `MODULE [lib]\nFN [scale n]\nRETURN [n]\nEND\nEND\nACT [delete: files]\n`);
+  if(kind==="printing")fs.writeFileSync(path.join(idir,"lib.jerusalem"),
+    `PRINT [999]\nMODULE [lib]\nFN [scale n]\nRETURN [n]\nEND\nEND\n`);
+  if(kind==="cycle"){fs.writeFileSync(path.join(idir,"lib.jerusalem"),"IMPORT [lib2]\nMODULE [lib]\nEND\n");
+    fs.writeFileSync(path.join(idir,"lib2.jerusalem"),"IMPORT [lib]\nMODULE [lib2]\nEND\n");}
+  if(kind==="nested"){fs.writeFileSync(path.join(idir,"lib2.jerusalem"),
+      `MODULE [lib2]\nFN [inc n]\nRETURN [n + 1]\nEND\nEND\n`);
+    fs.writeFileSync(path.join(idir,"lib.jerusalem"),
+      `IMPORT [lib2]\nMODULE [lib]\nFN [scale n]\nRETURN [lib2.inc(n) * ${k}]\nEND\nEND\n`);}
+  const mod=kind==="missing"?`ghost${idx}`:"lib";
+  const program=wrap(`IMPORT [${mod}]\nPRINT [lib.scale(${n})]`);
+  const res=await createRuntime({importDir:idir}).run(program);
+  if(kind==="valid"||kind==="nested"){
+    const expected=kind==="valid"?n*k:(n+1)*k;
+    let jsOut=null;try{jsOut=compileToJs(program,{importDir:idir}).run().output;}catch{}
+    return{family:`import-${kind}`,program,status:res.status,output:res.output,
+      agree:res.status==="DONE"&&res.output[0]===expected&&JSON.stringify(jsOut)===JSON.stringify([expected])};
+  }
+  return{family:`import-${kind}`,program,status:res.status,output:res.output,
+    agree:res.status==="FAIL"&&!res.output.includes(999)};
+}
+
+async function concurrencyExperiment(r,idx){
+  const kind=pick(r,["separate-runtimes","same-runtime","memory-isolation"]);
+  const n=int(r,4,8),base=int(r,1,100);
+  const programs=Array.from({length:n},(_,i)=>wrap(
+    kind==="memory-isolation"
+      ?`REMEMBER [k${idx}: v${base+i}]\nSET [x = ${base+i}]\nPRINT [x]`
+      :`SET [t = 0]\nLOOP [j from 1 to ${int(r,3,9)}]\nSET [t = t + j * ${base+i}]\nEND\nPRINT [t]`));
+  const sequential=[];
+  for(const p of programs){const x=await createRuntime({}).run(p);
+    sequential.push([x.status,x.output,x.proof]);}
+  const shared=createRuntime({});
+  const parallel=await Promise.all(programs.map(p=>
+    (kind==="separate-runtimes"?createRuntime({}):shared).run(p)));
+  const par=parallel.map(x=>[x.status,x.output,x.proof]);
+  return{family:kind,program:programs[0],runs:n,
+    agree:JSON.stringify(par)===JSON.stringify(sequential)};
+}
+
+async function resourceExperiment(r,idx){
+  const kind=pick(r,["step-cap","step-cap","recursion","tool-timeout","under-cap"]);
+  if(kind==="tool-timeout"){
+    let called=0;
+    const slow=classifyTool(async()=>{called++;
+      await new Promise(res=>setTimeout(res,200));return"late";},["compute"]);
+    const res=await createRuntime({tools:{slow},timeoutMs:20})
+      .run(wrap("ACT [slow: probe]\nVERIFY [true]"));
+    return{family:kind,program:wrap("ACT [slow: probe]"),status:res.status,called,
+      agree:res.status==="FAIL"&&/timeout/.test(res.reason||"")};
+  }
+  if(kind==="recursion"){
+    const depth=int(r,50,400);
+    const program=wrap(`FN [f n]\nWHEN [n <= 0]\nRETURN [0]\nELSE\nRETURN [f(n - 1) + 1]\nEND\nEND\nPRINT [f(${depth})]`);
+    const res=await createRuntime({maxSteps:1000000}).run(program);
+    return{family:kind,program,status:res.status,output:res.output,
+      agree:res.status==="DONE"&&res.output[0]===depth};
+  }
+  const cap=int(r,20,200),limit=kind==="under-cap"?int(r,2,5):int(r,500,5000);
+  const program=wrap(`SET [t = 0]\nLOOP [i from 1 to ${limit}]\nSET [t = t + i]\nEND\nPRINT [t]`);
+  const res=await createRuntime({maxSteps:cap}).run(program);
+  return{family:kind,program,status:res.status,steps:res.steps,cap,
+    agree:kind==="under-cap"?res.status==="DONE"
+      :res.status==="FAIL"&&/step cap/.test(res.reason||"")};
+}
+
+let jepaCache=null;
+function trainedJepa(){
+  if(!jepaCache){jepaCache=createJepa({dim:24,seed:42});
+    jepaCache.train(toPairs(generatePrograms(100,1)),{epochs:20,lr:0.05});}
+  return jepaCache;
+}
+async function jepaExperiment(r,idx){
+  const kind=pick(r,["predict-deterministic","energy-gate","cost-gate","rollout","no-jepa","order","held-candidate"]);
+  const jepa=trainedJepa();
+  const run=(body,withJepa=true)=>createRuntime({tools:demoTools,jepa:withJepa?jepa:null}).run(wrap(body));
+  if(kind==="predict-deterministic"){
+    const body="CONTEXT [code task ready]\nPREDICT [ACT compile code]\nENERGY [below 99]";
+    const a=await run(body),b=await run(body);
+    return{family:kind,program:wrap(body),status:a.status,
+      agree:a.status==="DONE"&&a.results[0]?.result===b.results[0]?.result&&a.proof===b.proof};
+  }
+  if(kind==="energy-gate"){
+    const res=await run("CONTEXT [code task ready]\nPREDICT [ACT compile code]\nENERGY [below 0.0000001]");
+    return{family:kind,program:wrap("ENERGY gate"),status:res.status,
+      agree:res.status==="FAIL"&&/ENERGY surprise/.test(res.reason||"")};
+  }
+  if(kind==="cost-gate"){
+    const res=await run("CONTEXT [code task ready]\nCOST [max 0.0000001]\nPREDICT [ACT compile code]");
+    return{family:kind,program:wrap("COST gate"),status:res.status,
+      agree:res.status==="FAIL"&&/COST exceeded/.test(res.reason||"")};
+  }
+  if(kind==="rollout"){
+    const body="CONTEXT [code task ready]\nCOST [max 99]\nROLLOUT [ACT compile code, VERIFY same answer]";
+    const a=await run(body),b=await run(body);
+    return{family:kind,program:wrap(body),status:a.status,
+      agree:a.status==="DONE"&&a.results[0]?.result===b.results[0]?.result};
+  }
+  if(kind==="no-jepa"){
+    const res=await run("CONTEXT [ready]\nPREDICT [ACT compile code]",false);
+    return{family:kind,program:wrap("PREDICT no jepa"),status:res.status,
+      agree:res.status==="FAIL"&&/trained JEPA/.test(res.reason||"")};
+  }
+  if(kind==="held-candidate"){
+    const res=await run("CONTEXT [ready]\nPREDICT [ACT delete files]");
+    return{family:kind,program:wrap("PREDICT held"),status:res.status,
+      agree:res.status==="REPAIR"};
+  }
+  const res=await run("PREDICT [ACT compile code]");
+  return{family:kind,program:wrap("PREDICT no context"),status:res.status,
+    agree:res.status==="REPAIR"};
+}
+
 export function createInvestigator({budget=60,seed=1,useC=true}={}){
-  if(!Number.isInteger(budget)||budget<3)throw new Error("budget must be an integer >= 3");
+  if(!Number.isInteger(budget)||budget<8)throw new Error("budget must be an integer >= 8");
   return{
     invariants:INVARIANTS,
     async run(){
@@ -173,10 +346,13 @@ export function createInvestigator({budget=60,seed=1,useC=true}={}){
       const note=(inv,family)=>{searched[inv]??={experiments:0,families:{}};
         searched[inv].experiments++;searched[inv].families[family]=(searched[inv].families[family]??0)+1;};
       try{
-        // Allocation: parity 60%, detention 25%, proof 15% of budget.
-        const nParity=Math.max(1,Math.round(budget*0.6));
-        const nHold=Math.max(1,Math.round(budget*0.25));
-        const nProof=Math.max(1,budget-nParity-nHold);
+        // Allocation across eight domains; every invariant searched.
+        const alloc={parity:0.30,hold:0.15,proof:0.10,mcp:0.09,imports:0.09,
+          concurrency:0.09,resource:0.09,jepa:0.09};
+        const counts={};let assigned=0;
+        for(const[k,f]of Object.entries(alloc)){counts[k]=Math.max(1,Math.floor(budget*f));assigned+=counts[k];}
+        counts.parity+=budget-assigned;
+        const nParity=counts.parity,nHold=counts.hold,nProof=counts.proof;
         for(let i=0;i<nParity&&spent<budget;i++,spent++){
           const ex=await parityExperiment(r,i,dir,useC);
           note("INV-PARITY",ex.family);
@@ -214,6 +390,21 @@ export function createInvestigator({budget=60,seed=1,useC=true}={}){
             classification:"CONFIRMED",program:ex.program,genuine:ex.genuine,
             acceptedMutations:ex.acceptedMutations});
         }
+        const extra=[["INV-MCP-DELEGATE",counts.mcp,i=>mcpDelegateExperiment(r,i)],
+          ["INV-IMPORT",counts.imports,i=>importExperiment(r,i,dir)],
+          ["INV-CONCURRENCY",counts.concurrency,i=>concurrencyExperiment(r,i)],
+          ["INV-RESOURCE",counts.resource,i=>resourceExperiment(r,i)],
+          ["INV-JEPA",counts.jepa,i=>jepaExperiment(r,i)]];
+        for(const[inv,count,fn]of extra){
+          for(let i=0;i<count&&spent<budget;i++,spent++){
+            const ex=await fn(i);
+            note(inv,ex.family);
+            experiments.push({invariant:inv,family:ex.family,agree:ex.agree});
+            if(!ex.agree)findings.push({invariant:inv,family:ex.family,
+              classification:"CONFIRMED",program:ex.program,status:ex.status,
+              called:ex.called,output:ex.output});
+          }
+        }
       }finally{fs.rmSync(dir,{recursive:true,force:true});}
 
       const unknowns=[];
@@ -234,7 +425,7 @@ export function createInvestigator({budget=60,seed=1,useC=true}={}){
         searchedSpace:{experiments:0,families:{}},nextExperiment:"Widen C subset or keep explicit rejection documented.",
         cost:"backend work",expiry:"any C backend change"});
       unknowns.push({invariant:"ALL",classification:"UNKNOWN-unsearched",
-        reason:"Domains not generated: MCP/delegate pathways, imports/modules, concurrency, resource limits, JEPA verbs, package manager.",
+        reason:"Domains not generated: package manager, live MCP server subprocess, browser build, registry server.",
         searchedSpace:{experiments:0,families:{}},nextExperiment:"Add generator families for one unsearched domain per run.",
         cost:"one family per run",expiry:"any source change"});
 
