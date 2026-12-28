@@ -12,3 +12,4 @@ Score1 safety complete-as-code: safety suite 5/5 + five-scores 3/3. Remaining fo
 Plan managed: PLAN.md, doctor tools test pass, facts reactive. Scores honest unchanged pending outside users.
 Fast route default: runAuto codegen-first, runtime fallback. Tests pass.
 Library depth: std money/cart/report + order/inventory, real example grand300 change200.
+v0.42.0: tests 166/166, investigator 13 domains, Council 67 agents + Runtime mode, H/L/B/R repairs rerun 0 findings searched space. Scores unchanged honest: safe 9, fast 10 card-bars, library 8, tools 9, production 1 UNKNOWN, unique 9 (46/60). Autonomy strong UNKNOWN, outside users UNKNOWN.

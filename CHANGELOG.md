@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.42.0 — 2026-12-28
+
+Council/Runtime release prep: investigator expanded to 13 domains (host/deep, live MCP, browser, registry added); real findings H-01/H-02, L-01/L-02, B-01..B-07, R-01..R-10 fixed defect-class with regression tests, each rerun 2,880 experiments 0 findings in searched space. Tests 166/166. Bounds: generator families human-designed, loop chose seeded instances — strong autonomous discovery UNKNOWN; production users UNKNOWN; npm/GitHub Release are owner account steps.
+
 ## v0.41.0 — 2026-12-28
 
 Deep card: auth-token HTTP host (HMAC bearer, expiry), SQL-like query subset on file DB, ML classification (logistic + centroid), INTERFACE checker with extends + runtime/codegen declaration, self-host structural parser. Tests 149/149. Bounds: no TLS/users/refresh, no JOIN/transactions, checker-level interfaces, autonomy/production UNKNOWN.
