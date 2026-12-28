@@ -1,12 +1,12 @@
 #!/usr/bin/env node
 import {readFileSync} from "node:fs";
-import {validate,narrate,createRuntime,demoTools} from "./index.mjs";
+import {validate,narrate,createRuntime,demoTools,doctor} from "./index.mjs";
 const args=process.argv.slice(2);
 if(args[0]==="--help"||args[0]==="-h"||!args[0]){console.log("jerusalem [--run] <program-file>\ntools: format lint debug lsp completions explain doctor (library API)\nexample: jerusalem --run examples/first-user.jerusalem");process.exit(0);}
-const runMode=args[0]==="--run";
-const file=runMode?args[1]:args[0];
+const runMode=args[0]==="--run";const doctorMode=args[0]==="--doctor";
+const file=(runMode||doctorMode)?args[1]:args[0];
 if(!file){console.error("usage: node src/cli.mjs [--run] <program-file>");process.exit(2);}
-const text=readFileSync(file,"utf8");
+const text=readFileSync(file,"utf8");if(doctorMode){console.log(JSON.stringify(doctor(text)));process.exit(0);}
 if(!runMode){
   const v=validate(text);
   if(v.verdict!=="PASS"){console.log("REPAIR:",v.reason);process.exit(1);}
