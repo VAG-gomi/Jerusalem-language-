@@ -17,4 +17,13 @@ if [ "$SRC" != "$DEST" ]; then
     cp -r "$entry" "$DEST/"
   done
 fi
+if command -v cc >/dev/null; then
+  if cc -O2 -std=c11 -o "$DEST/jerusalem-native" "$DEST/native/jerusalem.c" -lm 2>/dev/null; then
+    echo "Native runtime built: \"$DEST/jerusalem-native\" (no Node needed to run programs)"
+  else
+    echo "Native runtime build failed; JS route still works"
+  fi
+else
+  echo "No C compiler found; native runtime not built (JS route works)"
+fi
 echo "Jerusalem installed. Run: node \"$DEST/src/cli.mjs\" --run \"$DEST/examples/program.jerusalem\""

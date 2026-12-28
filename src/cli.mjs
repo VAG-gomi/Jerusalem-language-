@@ -10,6 +10,8 @@ import {createRuntime,demoTools} from "./runtime.mjs";
 const USAGE="jerusalem [--run] <program-file> [--import-dir <dir>]\n"+
   "init: jerusalem init <dir> [--name <name>]\n"+
   "native: jerusalem --native <program-file> -o <binary> [--force]\n"+
+  "native full runtime: jerusalem --native-full <program-file> -o <binary> [--force] [--import-dir <dir>]\n"+
+  "build runtime: jerusalem --build-runtime -o <binary> [--force]\n"+
   "learn: jerusalem --tutorials | --examples\n"+
   "tools: format lint debug lsp completions explain (library API)\n"+
   "doctor: jerusalem --doctor <program-file>\n"+
@@ -51,22 +53,41 @@ if(args[0]==="--tutorials"||args[0]==="--examples"){
   }catch{console.error(`error: ${rel} not shipped here`);process.exit(2);}
   process.exit(0);
 }
+if(args[0]==="--build-runtime"){
+  let out=null,force=false;
+  const rest=args.slice(1);
+  for(let i=0;i<rest.length;i++){
+    if(rest[i]==="-o"&&rest[i+1]&&!rest[i+1].startsWith("-")&&!out)out=rest[++i];
+    else if(rest[i]==="--force")force=true;
+    else usageError("unexpected extra arguments");
+  }
+  if(!out)usageError("missing -o <binary> after --build-runtime");
+  try{
+    const {buildNativeRuntime}=await import("./native.mjs");
+    const r=await buildNativeRuntime(out,{force});
+    console.log("NATIVE_RUNTIME:",r.outFile);
+    console.log("COMPILE_MS:",r.compileMs.toFixed(1),
+      "FLAGS:",r.flagsUsed.join(" "));
+  }catch(e){console.error(`error: ${e.message}`);process.exit(1);}
+  process.exit(0);
+}
 const runMode=args[0]==="--run",doctorMode=args[0]==="--doctor",
-  nativeMode=args[0]==="--native";
-if(args[0].startsWith("-")&&!runMode&&!doctorMode&&!nativeMode)
+  nativeMode=args[0]==="--native",nativeFullMode=args[0]==="--native-full";
+if(args[0].startsWith("-")&&!runMode&&!doctorMode&&!nativeMode&&!nativeFullMode)
   usageError(`unknown option ${args[0]}`);
-const file=(runMode||doctorMode||nativeMode)?args[1]:args[0];
+const file=(runMode||doctorMode||nativeMode||nativeFullMode)?args[1]:args[0];
 if(!file)usageError(`missing program file after ${args[0]}`);
 // Optional --import-dir <dir> after the program file (--run only).
 let importDirFlag=null,nativeOut=null,nativeForce=false;
-const rest=args.slice((runMode||doctorMode||nativeMode)?2:1);
-if(nativeMode){
+const rest=args.slice((runMode||doctorMode||nativeMode||nativeFullMode)?2:1);
+if(nativeMode||nativeFullMode){
   for(let i=0;i<rest.length;i++){
     if(rest[i]==="-o"&&rest[i+1]&&!rest[i+1].startsWith("-")&&!nativeOut)nativeOut=rest[++i];
     else if(rest[i]==="--force")nativeForce=true;
+    else if(nativeFullMode&&rest[i]==="--import-dir"&&rest[i+1]&&!importDirFlag)importDirFlag=rest[++i];
     else usageError("unexpected extra arguments");
   }
-  if(!nativeOut)usageError("missing -o <binary> after --native <file>");
+  if(!nativeOut)usageError(`missing -o <binary> after ${args[0]} <file>`);
 }else if(rest.length){
   if(!runMode||rest[0]!=="--import-dir"||!rest[1]||rest.length>2)
     usageError("unexpected extra arguments");
@@ -76,6 +97,18 @@ let text;
 try{text=readFileSync(file,"utf8");}
 catch(e){console.error(`error: cannot read ${file}: ${e.code||e.message}`);
   process.exit(2);}
+if(nativeFullMode){
+  try{
+    const {buildNativeProgram}=await import("./native.mjs");
+    const r=await buildNativeProgram(text,nativeOut,
+      {force:nativeForce,importDir:importDirFlag});
+    console.log("NATIVE_FULL:",r.outFile);
+    console.log("COMPILE_MS:",r.compileMs.toFixed(1),
+      "FLAGS:",r.flagsUsed.join(" "),
+      "IMPORTS:",r.imports.join(",")||"none");
+  }catch(e){console.error(`error: ${e.message}`);process.exit(1);}
+  process.exit(0);
+}
 if(nativeMode){
   try{
     const {buildNativeFile}=await import("./ecosystem.mjs");

@@ -142,7 +142,7 @@ export function createRuntime({tools={},delegates={},memory={},timeoutMs=5000,
     out.push(cur.trim());return out;};
   async function runInner(text){
     const v=validate(text);
-    if(v.verdict!=="PASS")return {status:"REPAIR",reason:v.reason,trace:[],proof:null,results:[],output:[]};
+    if(v.verdict!=="PASS")return {status:"REPAIR",reason:v.reason,trace:[],proof:null,results:[],output:[],steps:0,vars:{},memory:{},traceValid:false};
     let L=v.ast.lines;
     try{
       const expand=(lines,seen)=>{
@@ -150,6 +150,8 @@ export function createRuntime({tools={},delegates={},memory={},timeoutMs=5000,
         for(const l of lines){
           if(l.head!=="IMPORT"){out.push(l);continue;}
           const name=l.frame.trim();
+          if(!/^[a-z][a-z0-9_-]*$/.test(name))
+            throw new Error("IMPORT needs [module-name]");
           if(seen.has(name))throw new Error(`import cycle ${name}`);
           let file=importFile(importDir,name);
           if(!file){
@@ -179,7 +181,7 @@ export function createRuntime({tools={},delegates={},memory={},timeoutMs=5000,
       const expandedText=L.map(l=>`${l.head}${l.operator?" "+l.operator:""}${l.depth?" @"+l.depth:""}${l.frame?` [${l.frame}]`:""}`).join("\n");
       const ev2=validate(expandedText);
       if(ev2.verdict!=="PASS")throw new Error("gate blocked: "+ev2.reason);
-    }catch(e){return {status:"FAIL",reason:e.message,trace:[],proof:null,results:[],output:[]};}
+    }catch(e){return {status:"FAIL",reason:e.message,trace:[],proof:null,results:[],output:[],steps:0,vars:{},memory:{},traceValid:false};}
 
     const trace=[],results=[],output=[];
     let prev="GENESIS",last=null,status="DONE",reason=null,steps=0;

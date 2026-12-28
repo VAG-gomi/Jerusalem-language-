@@ -33,4 +33,5 @@ export {createHttpHost,createFileDb,renderUi,trainLinear,trainLogistic,trainClas
 export {trainDecisionTree,trainRandomForest,trainMlp,evaluateClassifier,trainTestSplit,crossValidate} from "./ml.mjs";
 export {createShopApp,shopTrainingData} from "./app.mjs";
 export {initProject,buildNativeFile,ECOSYSTEM} from "./ecosystem.mjs";
+export {buildNativeRuntime,buildNativeProgram,compileNativeRuntimeSource,NATIVE_RUNTIME,NATIVE_RUNTIME_C} from "./native.mjs";
 export {compileWithSelfhost,runWithSelfhost,runCompiledJs,bootstrapSelfhost,loadSelfCompiler,selfCompilerProgram,frozenCorpusHash,SELFHOST_SUBSET,FROZEN_CORPUS,FROZEN_CORPUS_SHA256} from "./selfhost.mjs";

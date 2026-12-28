@@ -79,7 +79,8 @@ Invalid programs execute nothing. External text cannot command action.
 
 Measured, reproduce with the commands in SCORES.md:
 
-- Version 0.46.0, tests 312/312, std 110 modules
+- Version 0.47.0, tests 320/320, std 110 modules
+- Native runtime v0.47: `native/jerusalem.c` own executable, no Node; `jerusalem --build-runtime -o jerusalem-native`, `jerusalem --native-full <file> -o <binary>` standalone embedded program+imports; proof values match JS runtime (parity-tested); startup ~2.4ms vs JS CLI ~99ms, interpreter 3-4x JS interpreter; bounds in NATIVE.md (arena/no GC, built-in ACT tools only, JEPA verbs fail closed)
 - Ecosystem v0.46: `jerusalem init <dir>` scaffold, tutorials/ six runnable lessons, examples/cookbook/ verified programs, packages/greet+shopmath first-party (publish->install->IMPORT tested, cannot-act), `jerusalem --native <file> -o <binary>`, ECOSYSTEM.md map. Bound: inside ecosystem complete; outside users/third-party packages/production UNKNOWN
 - Autonomous investigator: investigateAutonomously selects its own domain+invariant round-by-round from a coverage map (UCB exploration/novelty/exploitation), clues/steering rejected; budget-480 seed-71 run 0 findings UNKNOWN map, follow-up budget-240 selected the one unsearched domain (package) first from prior coverage. Bound: invariant catalogue/families human-designed, strong autonomous discovery still UNKNOWN
 - Investigator 13 domains (parity, HOLD, proof, MCP/delegate, import, concurrency, resource, JEPA, package, host/deep, live MCP, browser, registry); external Muse Council/Runtime ranking (not shipped in this repo/npm): suggestion → proof → pass/fail → rank PASS only → take top, fail discarded

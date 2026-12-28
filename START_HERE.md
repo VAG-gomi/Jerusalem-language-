@@ -1,7 +1,7 @@
-# Start here — Jerusalem v0.46.0
+# Start here — Jerusalem v0.47.0
 1. README.md — what it is, quick start, honest scores
 2. FIRST_USER.md — 10-minute first try (npm paths)
-3. ECOSYSTEM.md — inside map + outside UNKNOWN; tutorials/ six runnable lessons; examples/cookbook/
+3. NATIVE.md — own executable, no Node; ECOSYSTEM.md — inside map + outside UNKNOWN; tutorials/ six runnable lessons; examples/cookbook/
 4. TUTORIAL.md — first hour, classifyTool, investigator/host/browser/registry
 5. LANGUAGE.md + PROGRAMMING.md — grammar and programming core
 6. JERUSALEM_LANGUAGE_SPECIFICATION.md — full spec incl. §14

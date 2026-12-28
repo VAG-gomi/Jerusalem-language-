@@ -1,5 +1,30 @@
 # Changelog
 
+## v0.47.0 — 2026-12-28
+Full native runtime: native/jerusalem.c single-file C
+interpreter, own executable, no Node at run time. Mirrors JS
+reference semantics: ASL gate, fail-closed validator, HOLD
+detention at capability boundary, programming core with lexical
+closures, lists/records/modules, declaration-only imports with
+containment, all 35 builtins, REMEMBER/LINK memory, VERIFY,
+SHA-256 hash-chained proof (proof values match JS runtime for
+same program; parity exact stdout+exit on shipped programs +
+semantics corpus). jerusalem --build-runtime -o jerusalem-native;
+jerusalem --native-full <file> -o <binary> standalone embedded
+program+resolved imports (runs env-empty, no file/std tree);
+buildNativeRuntime/buildNativeProgram API (overwrite/symlink
+refused). Native ACT: built-in classified demo tools + file
+tools under --files-dir (containment/symlink law); host JS
+tools/delegates/JEPA verbs fail closed. Measured medians:
+binary ~121KB, startup first-user ~2.4ms vs JS CLI ~99ms,
+interpreter loop100k ~410ms vs JS interpreter ~1371ms, fib20
+~186ms vs ~707ms (bench-native.mjs). Bounds: C compiler at
+build time only, arena allocation/no GC, call depth cap 600,
+upper/lower ASCII+Latin-1. JS runtime REPAIR/FAIL-import
+results now carry memory/vars/steps/traceValid fields.
+Scores unchanged 46/60; autonomy/production UNKNOWN.
+Tests 320/320.
+
 ## v0.46.0 — 2026-12-28
 Ecosystem completeness (inside): jerusalem init scaffold
 (refuses non-empty/symlink/bad names), tutorials/ six runnable

@@ -1,4 +1,4 @@
-# First user kit — Jerusalem v0.46.0
+# First user kit — Jerusalem v0.47.0
 
 10 minutes, no help first try. Report where you got stuck.
 
@@ -10,6 +10,9 @@
 5. Change one number in my-app/main.jerusalem, run again.
 6. Optional native: `npx jerusalem --native my-app/main.jerusalem -o my-app/app`
    then `./my-app/app` (C subset, needs a C compiler)
+7. Optional full native runtime (no Node): `npx jerusalem
+   --native-full my-app/main.jerusalem -o my-app/app-full`
+   then `./my-app/app-full` (NATIVE.md)
 
 GitHub clone instead: `node src/cli.mjs --run examples/first-user.jerusalem`
 

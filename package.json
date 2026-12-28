@@ -6,7 +6,7 @@
     "test": "node --test"
   },
   "type": "module",
-  "version": "0.46.0",
+  "version": "0.47.0",
   "license": "MIT",
   "main": "src/index.mjs",
   "exports": {
@@ -18,7 +18,8 @@
     "./browser/index.mjs": "./browser/index.mjs",
     "./src/*.mjs": "./src/*.mjs",
     "./package.json": "./package.json",
-    "./ecosystem": "./src/ecosystem.mjs"
+    "./ecosystem": "./src/ecosystem.mjs",
+    "./native": "./src/native.mjs"
   },
   "bin": {
     "jerusalem": "src/cli.mjs"
@@ -51,7 +52,9 @@
     "token-fresh20.mjs",
     "hold-bypass-100.mjs",
     "tutorials",
-    "packages"
+    "packages",
+    "native",
+    "bench-native.mjs"
   ],
   "repository": {
     "type": "git",

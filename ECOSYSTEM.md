@@ -1,4 +1,4 @@
-# Jerusalem ecosystem — v0.46.0
+# Jerusalem ecosystem — v0.47.0
 
 Inside ecosystem (shipped, tested):
 - Language core + std 110 modules (STD_INDEX.md)
@@ -12,7 +12,11 @@ Inside ecosystem (shipped, tested):
   packages/greet and packages/shopmath, publish->install->IMPORT
   proven by test
 - Native: `jerusalem --native main.jerusalem -o app` (C subset,
-  trusted host, overwrite refused without --force)
+  trusted host, overwrite refused without --force);
+  full native runtime v0.47: `jerusalem --build-runtime -o
+  jerusalem-native` (own executable, no Node) and
+  `jerusalem --native-full main.jerusalem -o app` standalone
+  embedded program+imports (NATIVE.md)
 - Host: HTTPS/accounts, file DB/SQL-like, UI escaping, ML
   tree/forest/MLP/metrics, real shop app, MCP client/server,
   browser build, editor syntax, LSP core, formatter/linter/REPL/
