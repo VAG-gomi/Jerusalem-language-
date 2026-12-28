@@ -124,10 +124,13 @@ key/cert, TLSv1.2+), account sessions (scrypt passwords, short-lived
 access tokens bound to session, rotating refresh tokens with reuse
 detection, logout/revoke-all, optional atomic file store), auth-token
 host, SQL-like file DB, UI rendering with escaping, ML
-linear/logistic/classifier, INTERFACE checker. Bounds: no ACME/cert
+linear/logistic/classifier plus decision tree, seeded random forest,
+MLP, metrics/split/cross-validation (src/ml.mjs), real-app composition
+createShopApp (accounts+host+DB+ML ensemble+UI, payment detained),
+INTERFACE checker. Bounds: no ACME/cert
 issuance, no email reset/OAuth/MFA/rate-limit service, single-host
-session store; SQL subset no JOIN/transactions; ML numeric small
-models only.
+session store; SQL subset no JOIN/transactions; ML numeric finite in-memory small/medium models only, no GPU or
+categorical encoding; app single-host with seed training data.
 Browser: browser/index.mjs runs the programming core with interpreter
 parity in searched space; host lines fail closed; record access is
 own-property only.

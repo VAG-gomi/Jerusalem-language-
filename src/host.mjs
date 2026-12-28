@@ -253,7 +253,9 @@ export function renderUi(node){
 
 // Closed-form linear regression (real training, tiny model class).
 export function trainLinear(xs,ys){
-  if(xs.length!==ys.length||xs.length<2)throw new Error("trainLinear needs paired xs/ys, n>=2");
+  if(!Array.isArray(xs)||!Array.isArray(ys)||xs.length!==ys.length||xs.length<2||
+     [...xs,...ys].some(v=>typeof v!=="number"||!Number.isFinite(v)))
+    throw new Error("trainLinear needs paired finite xs/ys, n>=2");
   const n=xs.length,mx=xs.reduce((a,b)=>a+b,0)/n,my=ys.reduce((a,b)=>a+b,0)/n;
   let num=0,den=0;for(let i=0;i<n;i++){num+=(xs[i]-mx)*(ys[i]-my);den+=(xs[i]-mx)**2;}
   if(!den)throw new Error("trainLinear: zero variance");
@@ -268,8 +270,8 @@ export function trainLinear(xs,ys){
 export function trainLogistic(X,y,{epochs=500,lr=0.1}={}){
   if(!Array.isArray(X)||X.length<2||X.length!==y.length)throw new Error("trainLogistic needs paired X/y, n>=2");
   const d=X[0].length;
-  if(!d||X.some(r=>!Array.isArray(r)||r.length!==d||r.some(v=>typeof v!=="number")))
-    throw new Error("trainLogistic: numeric feature rows of equal length");
+  if(!d||X.some(r=>!Array.isArray(r)||r.length!==d||r.some(v=>typeof v!=="number"||!Number.isFinite(v))))
+    throw new Error("trainLogistic: finite numeric feature rows of equal length");
   if(y.some(v=>v!==0&&v!==1))throw new Error("trainLogistic: labels must be 0/1");
   let w=Array(d).fill(0),b=0;
   const sig=z=>1/(1+Math.exp(-z));
@@ -292,8 +294,8 @@ export function trainLogistic(X,y,{epochs=500,lr=0.1}={}){
 export function trainClassifier(X,y){
   if(!Array.isArray(X)||X.length<2||X.length!==y.length)throw new Error("trainClassifier needs paired X/y, n>=2");
   const d=X[0].length;
-  if(!d||X.some(r=>!Array.isArray(r)||r.length!==d||r.some(v=>typeof v!=="number")))
-    throw new Error("trainClassifier: numeric feature rows of equal length");
+  if(!d||X.some(r=>!Array.isArray(r)||r.length!==d||r.some(v=>typeof v!=="number"||!Number.isFinite(v))))
+    throw new Error("trainClassifier: finite numeric feature rows of equal length");
   const groups={};
   X.forEach((x,i)=>(groups[String(y[i])]??=[]).push(x));
   const centroids=Object.entries(groups).map(([label,rows])=>({

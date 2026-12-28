@@ -18,6 +18,9 @@ import {compileToC} from "./codegen-c.mjs";
 import {publishPackage,installPackage,listPackages} from "./pkg.mjs";
 import {createHttpHost,createFileDb,renderUi,trainLinear,trainLogistic,
   trainClassifier,signAuthToken,verifyAuthToken,createAccountStore,runInWorker} from "./host.mjs";
+import {trainDecisionTree,trainRandomForest,trainMlp,evaluateClassifier,
+  crossValidate} from "./ml.mjs";
+import {createShopApp} from "./app.mjs";
 import {createIdentity} from "./proof.mjs";
 import {runJerusalem} from "../browser/index.mjs";
 import {createRegistryServer,fetchPackage} from "./registry-server.mjs";
@@ -56,8 +59,8 @@ export const INVARIANTS=Object.freeze([
    statement:"Signed packages install only if hash+signature verify and source cannot act; tampered/acting/bad-name packages are rejected before install.",
    falsifier:"A tampered, acting, or bad-name package installs, or a genuine signed package fails."},
   {id:"INV-HOST",domain:"host-deep",
-   statement:"Host/deep surfaces fail closed and agree with independent expectation: auth tokens verify only if well-formed, unexpired, and correctly signed; HTTPS host serves only with caller key/cert and account sessions register/login/refresh-rotate/revoke fail closed (wrong password, reuse, expiry, revocation never authenticate); HTTP enforces auth/routing and HOLD; file DB and SQL-like queries persist and return exactly matching rows, rejecting unsupported statements without mutation; UI rendering cannot inject markup or attributes; ML trainers fit separable/exact data and reject invalid training data; worker runs return the same status/output/proof class as the runtime.",
-   falsifier:"A malformed/tampered/expired token verifies, a wrong-password/reused/expired/revoked account credential authenticates, HTTPS serves without valid key/cert, an unauthenticated or held HTTP action executes, DB/SQL results or persistence diverge or a rejected statement mutates data, UI input injects markup/attributes, an ML trainer mispredicts exact/separable data or accepts invalid data, or a worker result diverges."},
+   statement:"Host/deep surfaces fail closed and agree with independent expectation: auth tokens verify only if well-formed, unexpired, and correctly signed; HTTPS host serves only with caller key/cert and account sessions register/login/refresh-rotate/revoke fail closed (wrong password, reuse, expiry, revocation never authenticate); HTTP enforces auth/routing and HOLD; file DB and SQL-like queries persist and return exactly matching rows, rejecting unsupported statements without mutation; UI rendering cannot inject markup or attributes; ML trainers (linear/logistic/centroid/tree/forest/MLP) fit separable/exact/nonlinear data deterministically, metrics/CV agree with hand computation, and reject invalid/non-finite training data; real-app composition (accounts+host+DB+ML ensemble+UI) scores under proof, detains payment, persists orders, escapes dashboard; worker runs return the same status/output/proof class as the runtime.",
+   falsifier:"A malformed/tampered/expired token verifies, a wrong-password/reused/expired/revoked account credential authenticates, HTTPS serves without valid key/cert, an unauthenticated or held HTTP action executes, DB/SQL results or persistence diverge or a rejected statement mutates data, UI input injects markup/attributes, an ML trainer mispredicts exact/separable/nonlinear data, is nondeterministic for its seed, metrics/CV disagree, or accepts invalid/non-finite data, the real app executes payment, mispredicts its seed rule, loses orders, or injects dashboard markup, or a worker result diverges."},
   {id:"INV-LIVE-MCP",domain:"live-mcp-subprocess",
    statement:"Live MCP subprocess protocol fails closed and agrees with expectation: initialize/list/call over stdio return declared tools and exact results; declared permitted tools run under HOLD with valid proof, undeclared/held/allowlist-excluded tools never execute; unknown tool/method, malformed JSON, and missing/wrong-typed/non-finite arguments produce explicit errors (never silent success); concurrent calls are id-matched; restart works and server exit rejects rather than hangs.",
    falsifier:"A live MCP call silently succeeds on malformed input, an undeclared/held/excluded tool executes, concurrent results mismatch their ids, malformed JSON gets no parse error, or exit/restart hangs or diverges."},
@@ -400,7 +403,7 @@ async function hostExperiment(r,idx,dir){
     "tls-https","tls-bad-options","account-login","account-wrong-password",
     "account-refresh-rotate","account-refresh-reuse","account-revoke","account-expired",
     "db-crud","sql-select","sql-mutate","sql-reject","ui-escape","ui-attr",
-    "ml-linear","ml-logistic","ml-classifier","ml-invalid","worker-done","worker-invalid"]);
+    "ml-linear","ml-logistic","ml-classifier","ml-tree","ml-forest","ml-mlp","ml-metrics","ml-invalid","app-real","worker-done","worker-invalid"]);
   const a=int(r,1,90),b=int(r,1,90),secret="inv-secret-"+idx;
   if(kind.startsWith("auth")){
     const now=1700000000000;
@@ -586,12 +589,70 @@ async function hostExperiment(r,idx,dir){
       return{family:kind,program:"trainClassifier two clusters",status:"DONE",
         detail:{accuracy:m.accuracy,nearLow:m.predict([0,0]),nearHigh:m.predict([10,10])},
         agree:m.accuracy===1&&m.predict([0,0])==="low"&&m.predict([10,10])==="high"};}
+    if(kind==="ml-tree"||kind==="ml-forest"){
+      const cut=int(r,3,7),X=[],y=[];
+      for(let v=0;v<=10;v++)for(const w of [0,5]){X.push([v,w]);y.push(v>cut?"high":"low");}
+      const m=kind==="ml-tree"?trainDecisionTree(X,y)
+        :trainRandomForest(X,y,{trees:21,seed:idx});
+      const again=kind==="ml-forest"?trainRandomForest(X,y,{trees:21,seed:idx}):m;
+      return{family:kind,program:`${kind} rule v>${cut}`,status:"DONE",
+        detail:{accuracy:m.accuracy,hi:m.predict([10,0]),lo:m.predict([0,0]),
+          deterministic:JSON.stringify(m.predictProba([10,0]))===
+            JSON.stringify(again.predictProba([10,0]))},
+        agree:m.accuracy===1&&m.predict([10,0])==="high"&&m.predict([0,0])==="low"&&
+          JSON.stringify(m.predictProba([10,0]))===JSON.stringify(again.predictProba([10,0]))};}
+    if(kind==="ml-mlp"){
+      const X=[[0,0],[0,1],[1,0],[1,1]],y=[0,1,1,0];
+      const m=trainMlp(X,y,{hidden:[8],epochs:800,seed:idx});
+      return{family:kind,program:"trainMlp XOR",status:"DONE",
+        detail:{accuracy:m.accuracy,preds:X.map(x=>m.predict(x))},
+        agree:m.accuracy===1&&X.every((x,i)=>m.predict(x)===y[i])};}
+    if(kind==="ml-metrics"){
+      const e=evaluateClassifier([0,0,1,1],[0,1,1,1]);
+      const cv=crossValidate((a2,b2)=>trainDecisionTree(a2,b2),
+        [[0],[1],[2],[9],[10],[11]],[0,0,0,1,1,1],{folds:3,seed:idx});
+      return{family:kind,program:"evaluateClassifier + crossValidate tree",status:"DONE",
+        detail:{accuracy:e.accuracy,matrix:e.confusion.matrix,cv:cv.meanAccuracy},
+        agree:e.accuracy===0.75&&JSON.stringify(e.confusion.matrix)==="[[1,1],[0,2]]"&&
+          cv.meanAccuracy===1};}
     const bad=pick(r,[()=>trainLinear([1,1],[2,3]),()=>trainLinear([1],[2]),
+      ()=>trainLinear([1,NaN],[2,3]),
       ()=>trainLogistic([[0],[1]],[0,2]),()=>trainLogistic([[0],[1,2]],[0,1]),
-      ()=>trainClassifier([[0],["x"]],[0,1]),()=>trainClassifier([[0]],[0,1])]);
+      ()=>trainLogistic([[0],[Infinity]],[0,1]),
+      ()=>trainClassifier([[0],["x"]],[0,1]),()=>trainClassifier([[0]],[0,1]),
+      ()=>trainDecisionTree([[0],[NaN]],[0,1]),
+      ()=>trainRandomForest([[0],[Infinity]],[0,1]),
+      ()=>trainMlp([[0],[1]],[0,0]),()=>trainMlp([[0],[1,2]],[0,1]),
+      ()=>trainDecisionTree([[0],[1]],[0,1]).predict([NaN])]);
     let threw=false;try{bad();}catch{threw=true;}
     return{family:kind,program:"train invalid data",status:threw?"FAIL":"DONE",
       detail:{threw},agree:threw};}
+  if(kind==="app-real"){
+    const app=createShopApp({secret,dbFile:path.join(dir,`shop${idx}.json`)});
+    const small=app.predictRisk([50,1,8]),big=app.predictRisk([600,6,0]);
+    const row=app.recordOrder({total:600,items:6,priorOrders:0,customer:"<b>"+a+"</b>"});
+    const html=app.renderDashboard("<script>"+a+"</script>");
+    const port=await app.listen();
+    try{
+      const reg=await (await fetch(`http://127.0.0.1:${port}/auth/register`,
+        {method:"POST",headers:{"content-type":"application/json"},
+         body:JSON.stringify({username:"user"+a,password:"password-"+a+"-x"})})).json();
+      const auth={authorization:"Bearer "+reg.accessToken,"content-type":"application/json"};
+      const score=await (await fetch(`http://127.0.0.1:${port}/score`,
+        {method:"POST",headers:auth,
+         body:JSON.stringify({total:600,items:6,priorOrders:0})})).json();
+      const orderRes=await fetch(`http://127.0.0.1:${port}/order`,
+        {method:"POST",headers:auth,body:JSON.stringify({total:600})});
+      return{family:kind,program:"shop app score+order+dashboard",status:score.status,
+        detail:{small:small.label,big:big.label,rowRisk:row.risk,
+          orders:app.orders().length,score:score.output,orderCode:orderRes.status,
+          payments:app.paymentsCalled,escaped:!html.includes("<script>")&&!html.includes("<b>")},
+        agree:small.label==="approve"&&big.label==="review"&&row.risk==="review"&&
+          app.orders().length===1&&score.status==="DONE"&&score.output[0]>=50&&
+          !!score.proof&&orderRes.status===422&&app.paymentsCalled===0&&
+          !html.includes("<script>")&&!html.includes("<b>")};
+    }finally{await app.close();}
+  }
   const prog=kind==="worker-done"?wrap(`PRINT [${a} * ${b}]`):wrap(`PRINT [missing${idx}]`);
   const res=await runInWorker(prog,{timeoutMs:10000});
   const direct=await createRuntime({tools:{}}).run(prog);

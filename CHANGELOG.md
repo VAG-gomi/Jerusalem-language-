@@ -9,6 +9,16 @@ tls-bad-options, account-login/wrong-password/refresh-rotate/
 refresh-reuse/revoke/expired. Bounds: caller supplies certificates
 (no ACME), no email reset/OAuth/MFA, single-host sessions,
 autonomy/production UNKNOWN.
+Deep ecosystem/ML: src/ml.mjs decision tree (CART/Gini), seeded random
+forest (bootstrap, feature subsampling, OOB), MLP (tanh/softmax,
+standardised, XOR-capable), evaluateClassifier/trainTestSplit/
+crossValidate; finite-number validation across ML trainers (NaN/Infinity
+rejected). src/app.mjs createShopApp real-app composition: accounts +
+HTTP host under HOLD/proof + file DB/SQL + ML ensemble score + detained
+payment + escaped dashboard (examples/real-app.mjs). Investigator host
+families ml-tree/ml-forest/ml-mlp/ml-metrics/app-real. Bounds: numeric
+in-memory ML, single-host app, seed training data, autonomy/production
+UNKNOWN. Tests 176/176.
 
 ## v0.42.0 — 2026-12-28
 

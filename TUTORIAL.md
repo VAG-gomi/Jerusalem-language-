@@ -53,6 +53,11 @@ reveal. Empty/unknown labels detain. MCP tools declare capabilities too.
 Investigator runs seeded experiments in 13 domains and shrinks
 counterexamples; UNKNOWN means searched-no-counterexample, not proof.
 Host: examples/deep.mjs (auth, SQL-like DB, ML, interfaces).
+Deep ML: trainDecisionTree/trainRandomForest/trainMlp +
+evaluateClassifier/trainTestSplit/crossValidate (src/ml.mjs, numeric
+finite features, seeded deterministic). Real app: createShopApp
+(examples/real-app.mjs) wires accounts, host, DB, ML ensemble score,
+detained payment, escaped dashboard.
 Browser: browser/index.mjs, interpreter parity in searched space.
 Registry: signed packages, untrusted remote, install verifies hash,
 signature, cannot-act. Council/Runtime is external Muse tooling,

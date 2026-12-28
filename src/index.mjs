@@ -28,3 +28,5 @@ export {doctor} from "./doctor.mjs";
 export {createInvestigator,investigate,INVARIANTS,UNKNOWN_TAXONOMY,shrink} from "./investigator.mjs";
 export {checkTypes} from "./types.mjs";
 export {createHttpHost,createFileDb,renderUi,trainLinear,trainLogistic,trainClassifier,signAuthToken,verifyAuthToken,createAccountStore,runInWorker} from "./host.mjs";
+export {trainDecisionTree,trainRandomForest,trainMlp,evaluateClassifier,trainTestSplit,crossValidate} from "./ml.mjs";
+export {createShopApp,shopTrainingData} from "./app.mjs";
