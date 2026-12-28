@@ -37,7 +37,10 @@
     "LICENSE",
     "bench-strict.mjs",
     "gate-hold-10000.mjs",
-    "gate4-hold-1m.mjs"
+    "gate4-hold-1m.mjs",
+    "token-large.mjs",
+    "token-fresh20.mjs",
+    "hold-bypass-100.mjs"
   ],
   "repository": {
     "type": "git",
