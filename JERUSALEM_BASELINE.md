@@ -21,7 +21,7 @@ IMPLEMENTED != TESTED != VERIFIED != PROVEN.
 | Detention HOLD synonyms+capability | TESTED exam002 |
 | Declaration-only imports | TESTED exam002 |
 | Signed proof Ed25519, binary face | TESTED |
-| Miniature JEPA ranking 88.8% real traces | TESTED held-out synthetic |
+| Miniature JEPA ranking 90.2% real traces | TESTED held-out synthetic |
 | Self-hosting subset native binaries | TESTED subset only |
 | Gates 1-4 | NOT PASSED, harnesses calibrated |
 | Big global language, Z tier, AGI-like | NOT CLAIMED |
