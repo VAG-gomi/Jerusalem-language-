@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased — speed physics + speed codegen
+Speed physics (src/physics.mjs, opt-in, no existing route changed):
+createSpeedPhysics precompute/cache (LRU, clone-isolated, ACT/
+DELEGATE/ASK/IMPORT refused), Markov predictNext/prefetchNext
+(wrong guess only wastes a prefetch), compileNative Jerusalem->C
+->cc -O3 -march=native (fallback recorded, trusted-host only,
+subset rejection explicit), benchmarkNs/benchmarkPhysics honest
+ns/op with sink. Measured median cache hit ~545-768ns/op vs warm
+fib20 ~108us / loop100k ~166us; native spawn ~2.4-2.6ms,
+compile ~82-111ms once. Bound: cache-hit is lookup+clone, not
+compute; 1ns whole-program impossible on this hardware class.
+Tests 291/291.
+
 ## Unreleased — speed codegen
 Council speed hunt (REAL/EDGE gate, refuter, controls): promoted
 top-level locals, inline numeric ops with temps, direct known-FN

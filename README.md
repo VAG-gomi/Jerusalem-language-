@@ -79,7 +79,7 @@ Invalid programs execute nothing. External text cannot command action.
 
 Measured, reproduce with the commands in SCORES.md:
 
-- Version 0.44.0, tests 277/277, std 110 modules
+- Version 0.44.0, tests 291/291, std 110 modules
 - Autonomous investigator: investigateAutonomously selects its own domain+invariant round-by-round from a coverage map (UCB exploration/novelty/exploitation), clues/steering rejected; budget-480 seed-71 run 0 findings UNKNOWN map, follow-up budget-240 selected the one unsearched domain (package) first from prior coverage. Bound: invariant catalogue/families human-designed, strong autonomous discovery still UNKNOWN
 - Investigator 13 domains (parity, HOLD, proof, MCP/delegate, import, concurrency, resource, JEPA, package, host/deep, live MCP, browser, registry); external Muse Council/Runtime ranking (not shipped in this repo/npm): suggestion → proof → pass/fail → rank PASS only → take top, fail discarded
 - Council-guided repairs (external Muse council, not shipped) H/L/B/R defect classes fixed with regression; reruns 2,880 experiments each, 0 findings in searched space
@@ -93,6 +93,14 @@ Measured, reproduce with the commands in SCORES.md:
 - Forbidden actions blocked 100/100
 - JEPA held-out next-thought ranking 90.2% vs 20% chance
 - Native loop100k+fib20 combined 2.9ms, identical to interpreter
+- Speed physics (src/physics.mjs, opt-in): precompute/cache/predict+
+  prefetch/native-C compile path. Measured median: cache hit
+  ~545-768ns/op vs warm compute fib20 ~108us / loop100k ~166us
+  (~200x, lookup+clone not compute); native binary spawn ~2.4-2.6ms
+  (process-start bound, compile ~82-111ms paid once). ACT/IMPORT
+  programs are refused caching. Bound: 1ns whole-program is below
+  one memory access on this hardware class; answer-ready-before-ask
+  is the honest form
 
 Honest limits: Gates 1-4 unpassed, token ratio 0.50 calibration vs bar 0.50,
 library young, full independence and Z tier still ahead. See BARS.md,

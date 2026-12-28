@@ -24,6 +24,7 @@ export {createRegistryServer,fetchPackage} from "./registry-server.mjs";
 export {compileToC} from "./codegen-c.mjs";
 export {createSession,DEFAULT_HEADER} from "./session.mjs";
 export {runFast,runAuto,warmFast} from "./fast.mjs";
+export {createSpeedPhysics,compileNative,benchmarkNs,benchmarkPhysics} from "./physics.mjs";
 export {createFacts} from "./facts.mjs";
 export {doctor} from "./doctor.mjs";
 export {createInvestigator,investigate,createAutonomousInvestigator,investigateAutonomously,coverageMap,selectInvariant,INVARIANTS,UNKNOWN_TAXONOMY,shrink} from "./investigator.mjs";
