@@ -6,3 +6,4 @@ export async function runAuto(text){
  try{const r=runFast(text);return {route:"fast",output:r.output,vars:r.vars}}
  catch(e){const r=await createRuntime({tools:demoTools}).run(text);return {route:"runtime",...r}}
 }
+export function warmFast(texts){for(const t of texts)try{runFast(t)}catch{}return cache.size}
