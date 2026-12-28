@@ -32,4 +32,5 @@ export {checkTypes} from "./types.mjs";
 export {createHttpHost,createFileDb,renderUi,trainLinear,trainLogistic,trainClassifier,signAuthToken,verifyAuthToken,createAccountStore,runInWorker} from "./host.mjs";
 export {trainDecisionTree,trainRandomForest,trainMlp,evaluateClassifier,trainTestSplit,crossValidate} from "./ml.mjs";
 export {createShopApp,shopTrainingData} from "./app.mjs";
+export {initProject,buildNativeFile,ECOSYSTEM} from "./ecosystem.mjs";
 export {compileWithSelfhost,runWithSelfhost,runCompiledJs,bootstrapSelfhost,loadSelfCompiler,selfCompilerProgram,frozenCorpusHash,SELFHOST_SUBSET,FROZEN_CORPUS,FROZEN_CORPUS_SHA256} from "./selfhost.mjs";

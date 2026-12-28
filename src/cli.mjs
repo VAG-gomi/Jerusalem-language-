@@ -8,6 +8,9 @@ import {validate} from "./validator.mjs";
 import {narrate} from "./narrator.mjs";
 import {createRuntime,demoTools} from "./runtime.mjs";
 const USAGE="jerusalem [--run] <program-file> [--import-dir <dir>]\n"+
+  "init: jerusalem init <dir> [--name <name>]\n"+
+  "native: jerusalem --native <program-file> -o <binary> [--force]\n"+
+  "learn: jerusalem --tutorials | --examples\n"+
   "tools: format lint debug lsp completions explain (library API)\n"+
   "doctor: jerusalem --doctor <program-file>\n"+
   "example: jerusalem --run examples/first-user.jerusalem";
@@ -17,15 +20,54 @@ const usageError=message=>{
 if(args[0]==="--help"||args[0]==="-h"||!args[0]){
   if(args.length>1)usageError("unexpected extra arguments");
   console.log(USAGE);process.exit(0);}
-const runMode=args[0]==="--run",doctorMode=args[0]==="--doctor";
-if(args[0].startsWith("-")&&!runMode&&!doctorMode)
+// Ecosystem commands (lazy imports keep cold --run light).
+if(args[0]==="init"){
+  const dir=args[1];
+  if(!dir)usageError("missing directory after init");
+  let name;
+  const rest=args.slice(2);
+  if(rest.length){
+    if(rest[0]!=="--name"||!rest[1]||rest.length>2)
+      usageError("unexpected extra arguments");
+    name=rest[1];
+  }
+  try{
+    const {initProject}=await import("./ecosystem.mjs");
+    const r=initProject(dir,{name});
+    console.log("INIT:",r.dir);
+    for(const f of r.files)console.log(" ",f);
+    console.log("NEXT:",r.next);
+  }catch(e){console.error(`error: ${e.message}`);process.exit(2);}
+  process.exit(0);
+}
+if(args[0]==="--tutorials"||args[0]==="--examples"){
+  if(args.length>1)usageError("unexpected extra arguments");
+  const {readdirSync}=await import("node:fs");
+  const root=path.join(path.dirname(fileURLToPath(import.meta.url)),"..");
+  const rel=args[0]==="--tutorials"?"tutorials":"examples/cookbook";
+  try{
+    for(const f of readdirSync(path.join(root,rel)).sort())
+      console.log(path.join(root,rel,f));
+  }catch{console.error(`error: ${rel} not shipped here`);process.exit(2);}
+  process.exit(0);
+}
+const runMode=args[0]==="--run",doctorMode=args[0]==="--doctor",
+  nativeMode=args[0]==="--native";
+if(args[0].startsWith("-")&&!runMode&&!doctorMode&&!nativeMode)
   usageError(`unknown option ${args[0]}`);
-const file=(runMode||doctorMode)?args[1]:args[0];
+const file=(runMode||doctorMode||nativeMode)?args[1]:args[0];
 if(!file)usageError(`missing program file after ${args[0]}`);
 // Optional --import-dir <dir> after the program file (--run only).
-let importDirFlag=null;
-const rest=args.slice((runMode||doctorMode)?2:1);
-if(rest.length){
+let importDirFlag=null,nativeOut=null,nativeForce=false;
+const rest=args.slice((runMode||doctorMode||nativeMode)?2:1);
+if(nativeMode){
+  for(let i=0;i<rest.length;i++){
+    if(rest[i]==="-o"&&rest[i+1]&&!rest[i+1].startsWith("-")&&!nativeOut)nativeOut=rest[++i];
+    else if(rest[i]==="--force")nativeForce=true;
+    else usageError("unexpected extra arguments");
+  }
+  if(!nativeOut)usageError("missing -o <binary> after --native <file>");
+}else if(rest.length){
   if(!runMode||rest[0]!=="--import-dir"||!rest[1]||rest.length>2)
     usageError("unexpected extra arguments");
   importDirFlag=rest[1];
@@ -34,6 +76,16 @@ let text;
 try{text=readFileSync(file,"utf8");}
 catch(e){console.error(`error: cannot read ${file}: ${e.code||e.message}`);
   process.exit(2);}
+if(nativeMode){
+  try{
+    const {buildNativeFile}=await import("./ecosystem.mjs");
+    const r=await buildNativeFile(text,nativeOut,{force:nativeForce});
+    console.log("NATIVE:",r.outFile);
+    console.log("COMPILE_MS:",r.compileMs.toFixed(1),
+      "FLAGS:",r.flagsUsed.join(" "));
+  }catch(e){console.error(`error: ${e.message}`);process.exit(1);}
+  process.exit(0);
+}
 if(doctorMode){
   const {doctor}=await import("./doctor.mjs");
   const d=await doctor(text);

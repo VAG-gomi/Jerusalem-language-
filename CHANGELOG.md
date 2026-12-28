@@ -1,6 +1,19 @@
 # Changelog
 
-## Unreleased — cold/warm speed fix
+## v0.46.0 — 2026-12-28
+Ecosystem completeness (inside): jerusalem init scaffold
+(refuses non-empty/symlink/bad names), tutorials/ six runnable
+lessons + examples/cookbook/ four verified programs (all DONE
+by test), packages/greet+shopmath first-party signed packages
+(publish->install->IMPORT proven, cannot-act enforced),
+jerusalem --native <file> -o <binary> persistent native build
+(C subset, trusted host, overwrite refused without --force),
+--tutorials/--examples listing, ECOSYSTEM.md map, FIRST_USER
+10-minute kit. Includes cold/warm speed fix below. Bound:
+outside users, third-party packages, hosted registry at scale
+and production trust remain UNKNOWN. Tests 312/312.
+
+## Included — cold/warm speed fix
 Generated JS emits only referenced helpers/builtins (loop100k
 code 10.6KB -> 1.5KB); step cap checked per 1024 loop iterations
 with exact step sync at loop end/RETURN (cap throw may lag
