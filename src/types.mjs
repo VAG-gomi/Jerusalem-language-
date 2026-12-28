@@ -1,10 +1,13 @@
 import {parse} from "./parser.mjs";
 // Bounded static type checker: infers literal/variable types, flags
-// arithmetic on non-numbers and type-changing reassignment. Not generics,
-// classes, or full inference — unknown stays unknown, never guessed.
+// arithmetic on non-numbers and type-changing reassignment, plus
+// generics/classes-lite annotations checked statically:
+//   SET [x: number = 1]  LIST [xs: number = 1, 2]  PUSH [xs, "s"] (error)
+//   RECORD [p = age: 30]  SETF [p, age, "old"] (error, fixed shape)
+// Not full inference/interfaces/inheritance — unknown stays unknown.
 const lit=s=>/^-?\d+(\.\d+)?$/.test(s)?"number":/^".*"$/.test(s)?"string":/^(true|false)$/.test(s)?"bool":null;
 export function checkTypes(text){
-  const errors=[],types={};
+  const errors=[],types={},elem={},shapes={};
   let lines; try{lines=parse(text).lines;}catch(e){return {ok:false,types,errors:[e.message]};}
   const typeOf=expr=>{
     expr=expr.trim(); const l=lit(expr); if(l)return l;
@@ -19,13 +22,31 @@ export function checkTypes(text){
     return "unknown";
   };
   for(const l of lines){
-    if(l.head==="SET"){const m=l.frame.match(/^(\w+)\s*=\s*(.+)$/);if(!m)continue;
-      const t=typeOf(m[2]);
+    if(l.head==="SET"){const m=l.frame.match(/^(\w+)(?:\s*:\s*([\w<>]+))?\s*=\s*(.+)$/);if(!m)continue;
+      const t=typeOf(m[3]);
+      if(m[2]){const ann=m[2].match(/^list<(.+)>$/)?"list":m[2];
+        if(t!=="unknown"&&ann!==t)errors.push(`${m[1]} annotated ${m[2]}, assigned ${t}`);
+        const g=m[2].match(/^list<(.+)>$/);if(g)elem[m[1]]=g[1];
+        types[m[1]]=ann;continue;}
       if(types[m[1]]&&t!=="unknown"&&types[m[1]]!==t)errors.push(`${m[1]} changes type ${types[m[1]]} -> ${t}`);
       if(t!=="unknown")types[m[1]]=t;}
-    if(l.head==="LIST"){const m=l.frame.match(/^(\w+)/);if(m)types[m[1]]="list";}
-    if(l.head==="RECORD"){const m=l.frame.match(/^(\w+)/);if(m)types[m[1]]="record";}
+    if(l.head==="LIST"){const m=l.frame.match(/^(\w+)(?:\s*:\s*(\w+))?\s*=\s*(.+)$/);
+      if(m){types[m[1]]="list";if(m[2]){elem[m[1]]=m[2];
+        for(const v of m[3].split(",")){const t=lit(v.trim());
+          if(t&&t!==m[2])errors.push(`${m[1]} is list<${m[2]}>, element ${v.trim()} is ${t}`);}}}}
+    if(l.head==="PUSH"){const m=l.frame.match(/^(\w+)\s*,\s*(.+)$/);
+      if(m&&elem[m[1]]){const t=typeOf(m[2]);
+        if(t!=="unknown"&&t!==elem[m[1]])errors.push(`push ${t} into list<${elem[m[1]]}> ${m[1]}`);}}
+    if(l.head==="RECORD"){const m=l.frame.match(/^(\w+)\s*=\s*(.+)$/);
+      if(m){types[m[1]]="record";shapes[m[1]]={};
+        for(const f of m[2].split(",")){const fm=f.match(/^\s*(\w+)\s*:\s*(.+)$/);
+          if(fm)shapes[m[1]][fm[1]]=typeOf(fm[2]);}}}
+    if(l.head==="SETF"){const m=l.frame.match(/^(\w+)\s*,\s*(\w+)\s*,\s*(.+)$/);
+      if(m&&shapes[m[1]]){const want=shapes[m[1]][m[2]];
+        if(!want)errors.push(`${m[1]} has no field ${m[2]} (fixed shape)`);
+        else{const t=typeOf(m[3]);if(t!=="unknown"&&t!==want)
+          errors.push(`${m[1]}.${m[2]} is ${want}, assigned ${t}`);}}}
     if(l.head==="VERIFY")typeOf(l.frame);
   }
-  return {ok:errors.length===0,types,errors};
+  return {ok:errors.length===0,types,elem,shapes,errors};
 }
