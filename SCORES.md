@@ -3,7 +3,10 @@ Reproduce: node --test ; node bench.mjs ; node bench-programming.mjs ;
 node exam-gate1.mjs ; node exam-gate2.mjs
 
 Correctness
-- Tests: 91/91 pass, fresh-clone verified
+- Tests: 93/93 pass, fresh-clone verified
+- Fresh20 pilot: success 20/20, proof 20/20, doubt 4/4, token ratio
+  3.282 FAIL vs 0.70 bar; session+compact diagnostic ratio 0.854,
+  still not pass on tiny tasks (2026-12-28)
 - Stranger reproducibility v0.34.0: clean npm install ships tests,
   examples DONE, package npm test 91/91 pass (2026-12-28)
 - Gate 1 calibration: 1000 tasks/20 domains, valid 100%, round-trip 100%,

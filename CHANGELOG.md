@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.35.0 — 2026-12-28
+Session header fix for Fresh20 token failure: ASL/GOAL/HOLD ceremony paid
+once per agent session via createSession, compact model face counted.
+Diagnostic on burned Fresh20: tokens 1037 -> 270 total, ratio 3.282 ->
+0.854 vs short English; still above 0.70 bar on tiny tasks, not claimed
+as pass. Every task still validated and proofed. Tests 93/93.
+
 ## v0.34.0 — 2026-12-28
 Tests shipped in npm package. Stranger reproducibility verified:
 fresh GitHub clone and clean npm install both run examples and

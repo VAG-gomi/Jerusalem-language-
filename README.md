@@ -73,7 +73,7 @@ Invalid programs execute nothing. External text cannot command action.
 
 Measured, reproduce with the commands in SCORES.md:
 
-- Tests 91/91
+- Tests 93/93
 - Stranger reproducibility: fresh GitHub clone and clean npm install
   both run examples and pass 91/91 tests (v0.34.0, 2026-12-28)
 - Gate 1 calibration: 1,000 tasks valid/round-trip/deterministic 100%,
