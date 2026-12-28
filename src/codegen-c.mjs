@@ -15,7 +15,15 @@ const splitTop=s=>{const out=[];let d=0,cur="",q=null;
     if(c==='"'||c==="'"){q=c;cur+=c;continue;}
     if(c==="(")d++;if(c===")")d--;
     if(c===","&&d===0){out.push(cur.trim());cur="";continue;}cur+=c;}
-  if(cur.trim())out.push(cur.trim());return out;};
+  out.push(cur.trim());return out;};
+// Every user identifier is mangled, so Jerusalem names that are C
+// keywords or libc symbols (int, main, printf, ...) emit valid C and
+// can never collide with helpers or each other (length-prefixed).
+const enc=n=>`jv_${n.length}_${n}`;
+const encFn=display=>{const dot=display.indexOf(".");
+  return dot<0?`jf_${display.length}_${display}`
+    :`jm_${dot}_${display.slice(0,dot)}_${display.length-dot-1}_${display.slice(dot+1)}`;};
+const encField=(rec,f)=>`${enc(rec)}_${f.length}_${f}`;
 
 export function compileToC(text){
   const v=validate(text);
@@ -25,11 +33,15 @@ export function compileToC(text){
   const fns=new Map(); // display name -> {cname,params,body:[lines],returnType}
   const main=[];
   let moduleName=null,blockDepth=0;
+  const moduleNames=new Set();let moduleDisplays=[];
   for(let i=0;i<lines.length;i++){
     const l=lines[i];
     if(l.head==="MODULE"){
       if(moduleName||blockDepth)throw UNSUPPORTED("nested MODULE");
-      moduleName=l.frame.trim();continue;}
+      moduleName=l.frame.trim();
+      if(moduleNames.has(moduleName))
+        throw UNSUPPORTED(`redefining MODULE ${moduleName}`);
+      moduleNames.add(moduleName);moduleDisplays=[];continue;}
     if(l.head==="FN"){
       if(blockDepth)throw UNSUPPORTED("nested FN");
       const parts=l.frame.trim().split(/\s+/);
@@ -45,10 +57,16 @@ export function compileToC(text){
       if(depth)throw UNSUPPORTED("unclosed FN");
       if(!body.some(b=>b.head==="RETURN"))
         throw UNSUPPORTED(`FN ${display} without RETURN`);
-      fns.set(display,{cname:display.replace(".","_"),params:parts.slice(1),
+      if(fns.has(display))
+        throw UNSUPPORTED(`redefining FN ${display} (later-wins is outside the C subset)`);
+      fns.set(display,{cname:encFn(display),params:parts.slice(1),
         body,returnType:"int",paramTypes:parts.slice(1).map(()=>"int")});
+      if(moduleName)moduleDisplays.push(display);
+      else main.push({head:"FNDEF",frame:display});
       continue;}
-    if(l.head==="END"&&moduleName&&blockDepth===0){moduleName=null;continue;}
+    if(l.head==="END"&&moduleName&&blockDepth===0){
+      main.push({head:"MODULEDEF",frame:moduleName,displays:moduleDisplays});
+      moduleName=null;continue;}
     if(["WHEN","LOOP"].includes(l.head))blockDepth++;
     if(l.head==="END")blockDepth--;
     main.push(l);
@@ -98,11 +116,17 @@ export function compileToC(text){
       return {type:"int",code:`${n.lit}LL`};
     }
     if(n.var){
-      if(n.var.includes("."))throw new Error(`unknown variable ${n.var}`);
       const info=lookup(scope,n.var);
       if(info.type==="list"||info.type==="record")
         throw UNSUPPORTED(`${info.type} value ${n.var} in expression`);
-      return {type:info.type,code:n.var};
+      return {type:info.type,code:enc(n.var)};
+    }
+    if(n.field){
+      if(!n.field.var)throw UNSUPPORTED("field access on non-variable record");
+      const info=lookup(scope,n.field.var);
+      if(info.type!=="record")throw UNSUPPORTED("field access on "+info.type);
+      if(!info.fields.has(n.name))throw new Error(`no field ${n.name}`);
+      return {type:info.fields.get(n.name),code:encField(n.field.var,n.name)};
     }
     if(n.call)return genCall(scope,n);
     if(n.op==="neg"){const a=genNode(scope,n.l);needInt(a,"negation");
@@ -138,17 +162,44 @@ export function compileToC(text){
     if(!node.var)throw UNSUPPORTED(`${what} on non-variable list`);
     const info=lookup(scope,node.var);
     if(info.type!=="list")throw UNSUPPORTED(`${what} on ${info.type}`);
-    return {name:node.var,info};
+    return {name:enc(node.var),info};
   }
+  const availableFns=new Set();
   function genCall(scope,n){
-    const name=n.call;
+    const name=n.name;
+    // Single namespace: an assigned variable/param of this name (or
+    // of the module base) shadows any FN/builtin and is not callable
+    // in the C subset; a user FN shadows builtins of the same name.
+    const base=n.call.var||n.call.field?.var;
+    if(base&&scope.vars.get(base)?.assigned)
+      throw UNSUPPORTED(`calling ${name} shadowed by variable ${base}`);
+    const fn=fns.get(name);
+    if(fn){
+      if(!scope.isFn&&!availableFns.has(name))
+        throw new Error(`unknown function ${name} (not yet defined)`);
+      arity(name,n.args,fn.params.length);
+      const cargs=[];
+      n.args.forEach((a,i)=>{
+        const want=fn.paramTypes[i];
+        if(want==="list"){
+          const {name:lv}=listArg(scope,a,name);
+          cargs.push(lv,`${lv}__len`);
+        }else{
+          const g=genNode(scope,a);
+          if(g.type!==want)
+            throw UNSUPPORTED(`argument ${i+1} of ${name}: ${g.type} for ${want} parameter`);
+          cargs.push(g.code);
+        }});
+      return {type:fn.returnType,code:`${fn.cname}(${cargs.join(",")})`};
+    }
+    if(n.call.field)throw new Error(`unknown function ${name}`);
     if(name==="get"||name==="len"||name==="sum"){
       arity(name,n.args,name==="get"?2:1);
       const {name:lv,info}=listArg(scope,n.args[0],name);
-      if(name==="len")return {type:"int",code:`${lv}_len`};
-      if(name==="sum")return {type:"int",code:`__sum(${lv},${lv}_len)`};
+      if(name==="len")return {type:"int",code:`${lv}__len`};
+      if(name==="sum")return {type:"int",code:`__sum(${lv},${lv}__len)`};
       const idx=genNode(scope,n.args[1]);needInt(idx,"list index");
-      return {type:info.elem,code:`__get(${lv},${lv}_len,${idx.code})`};
+      return {type:info.elem,code:`__get(${lv},${lv}__len,${idx.code})`};
     }
     if(name==="getf"){
       arity(name,n.args,2);
@@ -159,7 +210,7 @@ export function compileToC(text){
       if(!("lit"in f)||typeof f.lit!=="string")
         throw UNSUPPORTED("getf with non-literal field");
       if(!info.fields.has(f.lit))throw new Error(`no field ${f.lit}`);
-      return {type:info.fields.get(f.lit),code:`${n.args[0].var}_${f.lit}`};
+      return {type:info.fields.get(f.lit),code:encField(n.args[0].var,f.lit)};
     }
     if(["abs","min","max","floor","ceil","round"].includes(name)){
       arity(name,n.args,(name==="min"||name==="max")?2:1);
@@ -173,22 +224,7 @@ export function compileToC(text){
         "split","join","reverse","sort","avg","maxlist","minlist","tojson","fromjson",
         "substr","indexof","charat","chr","codeat"]
         .includes(name))throw UNSUPPORTED(`builtin ${name}`);
-    const fn=fns.get(name);
-    if(!fn)throw new Error(`unknown function ${name}`);
-    arity(name,n.args,fn.params.length);
-    const cargs=[];
-    n.args.forEach((a,i)=>{
-      const want=fn.paramTypes[i];
-      if(want==="list"){
-        const {name:lv}=listArg(scope,a,name);
-        cargs.push(lv,`${lv}_len`);
-      }else{
-        const g=genNode(scope,a);
-        if(g.type!==want)
-          throw UNSUPPORTED(`argument ${i+1} of ${name}: ${g.type} for ${want} parameter`);
-        cargs.push(g.code);
-      }});
-    return {type:fn.returnType,code:`${fn.cname}(${cargs.join(",")})`};
+    throw new Error(`unknown function ${name}`);
   }
 
   // Infer list params from get/len/sum usage in body.
@@ -208,11 +244,13 @@ export function compileToC(text){
     for(const l of body){
       switch(l.head){
         case "ASL":case "GOAL":case "HOLD":case "REPORT":
-        case "SHK":case "TNQ":case "JSD":break;
+        case "SHK":case "TNQ":case "JSD":case "INTERFACE":break;
+        case "FNDEF":availableFns.add(l.frame);break;
+        case "MODULEDEF":l.displays.forEach(d=>availableFns.add(d));break;
         case "SET":{const m=l.frame.match(/^([a-z][a-z0-9_]*)\s*=\s*(.+)$/);
           const g=genExpr(scope,m[2]);
           declare(scope,m[1],{type:g.type});
-          out.push(`${m[1]} = ${g.code};`);break;}
+          out.push(`${enc(m[1])} = ${g.code};`);break;}
         case "LIST":{const m=l.frame.match(/^([a-z][a-z0-9_]*)\s*=\s*(.*)$/);
           const items=m[2].trim()?splitTop(m[2]):[];
           const gens=items.map(it=>genExpr(scope,it));
@@ -224,27 +262,27 @@ export function compileToC(text){
           if(scope.vars.get(m[1]).declared)
             throw UNSUPPORTED(`reassigning list ${m[1]}`);
           scope.vars.get(m[1]).declared=true;
-          out.push(`long long ${m[1]}[${Math.max(items.length,1)}] = {${gens.map(g=>g.code).join(",")||"0"}};`);
-          out.push(`long long ${m[1]}_len = ${items.length}LL;`);break;}
-        case "RECORD":{const m=l.frame.match(/^([a-z][a-z0-9_]*)\s*=\s*(.*)$/);
+          out.push(`long long ${enc(m[1])}[${Math.max(items.length,1)}] = {${gens.map(g=>g.code).join(",")||"0"}};`);
+          out.push(`long long ${enc(m[1])}__len = ${items.length}LL;`);break;}
+        case "RECORD":{const m=l.frame.match(/^([a-z][a-z0-9_]*)(?:\s*:\s*[A-Z][A-Za-z0-9_]*)?\s*=\s*(.*)$/s);
           const fields=new Map();const decls=[];
           for(const part of m[2].trim()?splitTop(m[2]):[]){
-            const fm=part.match(/^([a-z][a-z0-9_]*)\s*:\s*(.+)$/);
+            const fm=part.match(/^([A-Za-z_][A-Za-z0-9_]*)\s*:\s*(.+)$/s);
             if(!fm)throw new Error(`RECORD field needs name: value, got ${part}`);
             const g=genExpr(scope,fm[2]);fields.set(fm[1],g.type);
-            decls.push(`${m[1]}_${fm[1]} = ${g.code};`);}
+            decls.push(`${encField(m[1],fm[1])} = ${g.code};`);}
           const isNew=!scope.vars.get(m[1])?.declared;
           declare(scope,m[1],{type:"record",fields});
           if(isNew){scope.vars.get(m[1]).declared=true;
-            for(const f of fields.keys())out.push(`long long ${m[1]}_${f} = 0;`);}
+            for(const f of fields.keys())out.push(`long long ${encField(m[1],f)} = 0;`);}
           out.push(...decls);break;}
         case "SETAT":{const parts=splitTop(l.frame);
           const info=lookup(scope,parts[0].trim());
           if(info.type!=="list")throw UNSUPPORTED("SETAT on "+info.type);
           const idx=genExpr(scope,parts[1]);needInt(idx,"list index");
-          const val=genExpr(scope,parts.slice(2).join(","));
+          const val=genExpr(scope,parts[2]);
           if(val.type!==info.elem)throw UNSUPPORTED("SETAT value type");
-          out.push(`__setat(${parts[0].trim()},${parts[0].trim()}_len,${idx.code},${val.code});`);
+          out.push(`__setat(${enc(parts[0].trim())},${enc(parts[0].trim())}__len,${idx.code},${val.code});`);
           break;}
         case "SETF":{const parts=splitTop(l.frame);
           const info=lookup(scope,parts[0].trim());
@@ -252,9 +290,9 @@ export function compileToC(text){
           const field=parts[1].trim();
           if(!info.fields.has(field))
             throw UNSUPPORTED(`SETF new field ${field} (fixed record shape)`);
-          const val=genExpr(scope,parts.slice(2).join(","));
+          const val=genExpr(scope,parts[2]);
           if(val.type!==info.fields.get(field))throw UNSUPPORTED("SETF value type");
-          out.push(`${parts[0].trim()}_${field} = ${val.code};`);break;}
+          out.push(`${encField(parts[0].trim(),field)} = ${val.code};`);break;}
         case "PRINT":{
           const f=l.frame.trim();
           if(/^".*"$/.test(f)||/^'.*'$/.test(f)){
@@ -285,13 +323,13 @@ export function compileToC(text){
           declare(scope,m[1],{type:"int"});
           blocks.push({kind:"LOOP",snap:assignedSnapshot(),loopVar:m[1],id});
           // G-03: bound/counter captured at entry, like interpreter.
-          out.push(`{ long long __cur${id} = ${start.code}; long long __end${id} = ${end.code}; ${m[1]} = __cur${id};`);
-          out.push(`while(__cur${id} <= __end${id}){ ${m[1]} = __cur${id};`);
+          out.push(`{ long long __cur${id} = ${start.code}; long long __end${id} = ${end.code}; ${enc(m[1])} = __cur${id};`);
+          out.push(`while(__cur${id} <= __end${id}){ ${enc(m[1])} = __cur${id};`);
           break;}
         case "END":{const b=blocks.pop();
           if(!b)throw new Error("END without block");
           if(b.loopVar!==undefined){
-            out.push(`__cur${b.id}++; ${b.loopVar} = __cur${b.id}; } }`);
+            out.push(`__cur${b.id}++; ${enc(b.loopVar)} = __cur${b.id}; } }`);
           }else out.push("}");
           // Assignments inside a conditional/loop body are not
           // guaranteed afterwards (interpreter would fail unknown var).
@@ -303,6 +341,7 @@ export function compileToC(text){
           if(b.loopVar!==undefined)scope.vars.get(b.loopVar).assigned=true;
           break;}
         case "VERIFY":{
+          if(l.operator==="?")throw UNSUPPORTED("VERIFY ? natural-language assertion");
           if(inFn)throw UNSUPPORTED("VERIFY inside FN");
           if(/^last\s*==/.test(l.frame)||/^contains:/.test(l.frame))
             throw UNSUPPORTED(`VERIFY ${l.frame.split(/\s/)[0]} form`);
@@ -331,7 +370,7 @@ export function compileToC(text){
     }
     return [...names.keys()]
       .filter(n=>!scope.vars.get(n)?.param)
-      .map(n=>`long long ${n} = 0;`);
+      .map(n=>`long long ${enc(n)} = 0;`);
   }
 
   const fnDefs=[];
@@ -344,7 +383,7 @@ export function compileToC(text){
     fn.returnType=rets[0].returnType;
     const bodyLines=raw.map(x=>typeof x==="object"?x.code:x);
     const params=fn.params.map((p,i)=>fn.paramTypes[i]==="list"
-      ?`long long *${p}, long long ${p}_len`:`long long ${p}`).join(",")||"void";
+      ?`long long *${enc(p)}, long long ${enc(p)}__len`:`long long ${enc(p)}`).join(",")||"void";
     fnDefs.push({fn,params,bodyLines,decls:hoistedDecls(fn.body,scope)});
   }
   // Second pass if a return type turned bool: callers generated with the
@@ -355,7 +394,7 @@ export function compileToC(text){
       const scope=makeScope(true,fn.params,fn.paramTypes);
       const raw=genBody(scope,fn.body,{inFn:true});
       fnDefs.push({fn,params:fn.params.map((p,i)=>fn.paramTypes[i]==="list"
-        ?`long long *${p}, long long ${p}_len`:`long long ${p}`).join(",")||"void",
+        ?`long long *${enc(p)}, long long ${enc(p)}__len`:`long long ${enc(p)}`).join(",")||"void",
         bodyLines:raw.map(x=>typeof x==="object"?x.code:x),
         decls:hoistedDecls(fn.body,scope)});
     }

@@ -1,6 +1,19 @@
 # Changelog
 
 ## Unreleased
+Council bug hunt round 2 repairs (26 groups): selfhost expression
+parser (no host passthrough), browser canonical gate, single namespace
++ strict operators/numbers/arity/indices, MODULE/FN scoping, C name
+mangling; package/proof trust-root pinning (trustedKeys, TOFU bound),
+MCP client/server hardening, symlink-safe writes, HTTP body limit,
+renderUi attribute allowlist, dep cycle/rollback, SQL tokenizer/proto
+safety, semver caret 0.x; lint/types/session/doctor/completions and ML
+label/option validation. Investigator families added: parity
+host-name/namespace/module/strict-op/malformed-number, host http-body,
+extended ui-dangerous/ml-invalid. Rerun seeds 101/102/103 budget 960:
+2,880 experiments, 0 findings. Tests 232/232. Bounds: strong
+autonomy/production UNKNOWN; first-contact package trust is TOFU
+unless trustedKeys pinned; IMPORT/ACT browser/selfhost fail closed.
 Council bug hunt v0.43 repairs (10 findings): len/sum/get list-only on
 every backend (tlen is string length; browser gained the standard
 builtins table); nested FN lexical capture in interpreter + JS codegen

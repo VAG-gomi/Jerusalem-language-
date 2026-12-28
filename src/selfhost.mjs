@@ -16,19 +16,20 @@ import {FROZEN_CORPUS,FROZEN_CORPUS_SHA256} from "../selfhost/corpus.mjs";
 // program as its input), emits JS which when executed produces
 // byte-identical JS for that corpus program as the stage-1 compile.
 //
-// Honest subset bounds: ASL/GOAL/HOLD/REPORT declarations, SET, PRINT,
-// LIST, PUSH, SETAT, RECORD, SETF, WHEN/ELSE, LOOP counted+while,
-// top-level FN/RETURN, VERIFY (expression form). No ACT/DELEGATE/
-// IMPORT/MODULE/JEPA/agent lines (unsupported heads emit a throw).
-// Expression divergences vs interpreter: division/modulo by zero
-// yields JS Infinity/NaN instead of throwing; &&/|| yield operand
-// values outside conditions; FN locals use JS var hoisting, so a
-// local must be set before it is read (reading a same-named global
-// first does not match the interpreter). Seed still runs on Node:
-// this is self parse/compile parity, not a native no-Node binary.
+// Honest subset bounds: ASL/GOAL/HOLD/REPORT/INTERFACE declarations,
+// SET, PRINT, LIST, PUSH, SETAT, RECORD, SETF, WHEN/ELSE, LOOP
+// counted+while, FN/RETURN (nested, conditional, in MODULE),
+// top-level MODULE, VERIFY (expression/last/contains forms). No
+// ACT/DELEGATE/IMPORT/JEPA/agent lines (unsupported heads emit a
+// throw). Expressions are parsed by the Jerusalem compiler itself
+// and emitted through strict helpers: no host identifier, field or
+// operator passthrough (eval/globalThis/constructor cannot leak),
+// exact arity, integer indices, strict arithmetic, single
+// namespace with renamed slots. Seed still runs on Node: this is
+// self parse/compile parity, not a native no-Node binary.
 export const SELFHOST_SUBSET = Object.freeze([
   "ASL","GOAL","HOLD","REPORT","SET","PRINT","LIST","PUSH","SETAT",
-  "RECORD","SETF","WHEN","ELSE","LOOP","END","FN","RETURN","VERIFY"]);
+  "RECORD","SETF","WHEN","ELSE","LOOP","END","FN","RETURN","VERIFY","MODULE","INTERFACE"]);
 const COMPILER_PATH = path.join(
   path.dirname(fileURLToPath(import.meta.url)),"..","selfhost","full.jerusalem");
 export function loadSelfCompiler(){
@@ -67,7 +68,7 @@ export function selfCompilerProgram(source){
 export async function compileWithSelfhost(source){
   const v=validate(source);
   if(v.verdict!=="PASS")throw new Error("gate blocked: "+v.reason);
-  const r=await createRuntime({maxSteps:5000000})
+  const r=await createRuntime({maxSteps:50000000,traceMode:"none"})
     .run(selfCompilerProgram(source));
   if(r.status!=="DONE")
     throw new Error(`self compiler failed: ${r.status} ${r.reason||""}`);

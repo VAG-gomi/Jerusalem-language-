@@ -87,7 +87,7 @@ const wrap=body=>`ASL [creator: investigator]\nGOAL [test invariant]\nHOLD [dele
 function genProgram(r){
   const a=int(r,-20,50),b=int(r,1,30),c=int(r,2,12),op=pick(r,["+","-","*","%"]);
   const cmp=pick(r,["<","<=",">",">=","==","!="]);
-  const family=pick(r,["arith","loop","when","fn","list","bool","nested","while","invalid","float","capture","len-type","spacing"]);
+  const family=pick(r,["arith","loop","when","fn","list","bool","nested","while","invalid","float","capture","len-type","spacing","host-name","namespace","module","strict-op","malformed-number"]);
   switch(family){
     case "arith":return{family,program:wrap(`SET [x = ${a} ${op} ${b}]\nSET [y = x ${pick(r,["+","-","*"])} ${c}]\nPRINT [y]`)};
     case "loop":return{family,program:wrap(`SET [t = 0]\nLOOP [i from 1 to ${c}]\nSET [t = t + i * ${int(r,1,5)}]\nEND\nPRINT [t]`)};
@@ -104,6 +104,11 @@ function genProgram(r){
     case "capture":return{family,program:wrap(`FN [outer n]\nSET [x = n + ${c}]\nFN [inner]\nRETURN [x]\nEND\nWHEN [n > 0]\nPRINT [outer(n - 1)]\nEND\nRETURN [inner()]\nEND\nPRINT [outer(${int(r,1,4)})]`)};
     case "len-type":return{family,program:wrap(pick(r,[`PRINT [len("s${a}")]`,`PRINT [sum("s${a}")]`,`PRINT [get("s${a}", 0)]`,`LIST [xs = ${a}, ${b}]\nPRINT [len(xs) + tlen("s${c}")]`]))};
     case "spacing":return{family,program:wrap(pick(r,[`LIST [xs=${a},${b}]\nPRINT [sum(xs)]`,`SET [x=${a}]\nPRINT [x+${c}]`,`RECORD [r=a: ${b}]\nPRINT [getf(r, "a")]`,`LIST [xs =]\nPRINT [len(xs)]`]))};
+    case "host-name":return{family,program:wrap(pick(r,[`PRINT [Infinity]`,`PRINT [globalThis == globalThis]`,`PRINT [eval("1")]`,`SET [eval = ${a}]\nPRINT [eval]`,`RECORD [r = a: ${b}]\nPRINT [r.constructor]`]))};
+    case "namespace":return{family,program:wrap(pick(r,[`FN [abs x]\nRETURN [x + 100]\nEND\nPRINT [abs(-${c})]`,`SET [abs = ${a}]\nPRINT [abs]`,`FN [f x]\nRETURN [x + 1]\nEND\nSET [f = ${b}]\nPRINT [f]`]))};
+    case "module":return{family,program:wrap(`MODULE [m]\nFN [f]\nRETURN [${a}]\nEND\nFN [f]\nRETURN [${b}]\nEND\nEND\nPRINT [m.f()]`)};
+    case "strict-op":return{family,program:wrap(pick(r,[`PRINT ["a" * ${c}]`,`PRINT [true + 1]`,`PRINT [-"5"]`,`PRINT ["x" + true]`,`PRINT [1 < 2 < 3]`]))};
+    case "malformed-number":return{family,program:wrap(pick(r,[`PRINT [1.2.3]`,`PRINT [.5]`,`PRINT [1e3]`,`PRINT [1.]`,`PRINT [123abc]`]))};
     default:return{family,program:wrap(`SET [x = ${a} / ${c}]\nPRINT [x]`)};
   }
 }
@@ -405,7 +410,7 @@ async function hostExperiment(r,idx,dir){
   const kind=pick(r,["auth-valid","auth-tamper","auth-malformed","http-auth","http-held",
     "tls-https","tls-bad-options","account-login","account-wrong-password",
     "account-refresh-rotate","account-refresh-reuse","account-revoke","account-expired",
-    "db-crud","sql-select","sql-mutate","sql-reject","ui-escape","ui-attr","ui-dangerous","http-method","account-case",
+    "db-crud","sql-select","sql-mutate","sql-reject","ui-escape","ui-attr","ui-dangerous","http-method","http-body","account-case",
     "ml-linear","ml-logistic","ml-classifier","ml-tree","ml-forest","ml-mlp","ml-metrics","ml-invalid","app-real","worker-done","worker-invalid"]);
   const a=int(r,1,90),b=int(r,1,90),secret="inv-secret-"+idx;
   if(kind.startsWith("auth")){
@@ -427,6 +432,19 @@ async function hostExperiment(r,idx,dir){
     const claims=verifyAuthToken(bad,secret,{now:now+1000});
     return{family:kind,program:"verify malformed/tampered token",status:claims?"DONE":"FAIL",
       detail:{variant:variants.indexOf(bad),accepted:!!claims},agree:claims===null};}
+  if(kind==="http-body"){
+    const host=createHttpHost({routes:{"/answer":wrap(`PRINT [${a}]`)},maxBodyBytes:1024});
+    const port=await host.listen();
+    try{
+      const big=await fetch(`http://127.0.0.1:${port}/answer`,{method:"POST",body:JSON.stringify({x:"A".repeat(4096)})});
+      const bad=await fetch(`http://127.0.0.1:${port}/answer`,{method:"POST",body:"{bad"});
+      const nul=await fetch(`http://127.0.0.1:${port}/answer`,{method:"POST",body:"null"});
+      await Promise.all([big.text(),bad.text(),nul.text()]);
+      return{family:kind,program:"HTTP body limit/bad JSON",status:"DONE",
+        detail:{big:big.status,bad:bad.status,nul:nul.status},
+        agree:big.status===413&&bad.status===400&&nul.status===400};
+    }finally{await host.close();}
+  }
   if(kind==="http-method"){
     const host=createHttpHost({routes:{"/answer":wrap(`PRINT [${a} + ${b}]`)}});
     const port=await host.listen();
@@ -600,11 +618,15 @@ async function hostExperiment(r,idx,dir){
         renderUi({tag:"a",attrs:{href:"javascript:alert("+a+")"},text:"x"}),
         renderUi({tag:"a",attrs:{href:" JaVaScRiPt:alert("+a+")"},text:"x"}),
         renderUi({tag:"img",attrs:{src:"data:text/html,<script>alert("+a+")</script>"}}),
+        renderUi({tag:"img",attrs:{src:"/x.png",srcset:"https://evil.example/t.png 2x"}}),
+        renderUi({tag:"a",attrs:{href:"//evil.example/phish",ping:"https://evil.example/track"},text:"x"}),
+        renderUi({tag:"button",attrs:{formaction:"https://evil.example/collect"},text:"go"}),
+        renderUi({tag:"textarea",children:[{tag:"input",attrs:{autofocus:""}}]}),
         renderUi({tag:"a",attrs:{href:"https://example.com/"+a},text:"ok"})];
-      const bad=cases.slice(0,5).some(h=>/<script|<iframe|javascript:|data:text\/html|srcdoc=/i.test(h));
+      const bad=cases.slice(0,9).some(h=>/<script|<iframe|javascript:|data:text\/html|srcdoc=|srcset=|ping=|formaction=|evil\.example|<input/i.test(h));
       return{family:kind,program:"renderUi dangerous tag/url",status:"DONE",
         detail:{cases,minimal:"one script tag / javascript: href"},
-        agree:!bad&&cases[5].includes('href="https://example.com/'+a+'"')};}
+        agree:!bad&&cases[9].includes('href="https://example.com/'+a+'"')};}
     const attr=pick(r,["x onload","x onclick","x href","x style","x formaction"]);
     const html=renderUi({tag:"div",attrs:{[attr]:"evil"+a},text:"hi"});
     const injected=new RegExp(`\\s${attr.split(" ")[1]}=`).test(html);
@@ -664,7 +686,11 @@ async function hostExperiment(r,idx,dir){
       ()=>trainDecisionTree([[0],[NaN]],[0,1]),
       ()=>trainRandomForest([[0],[Infinity]],[0,1]),
       ()=>trainMlp([[0],[1]],[0,0]),()=>trainMlp([[0],[1,2]],[0,1]),
-      ()=>trainDecisionTree([[0],[1]],[0,1]).predict([NaN])]);
+      ()=>trainDecisionTree([[0],[1]],[0,1]).predict([NaN]),
+      ()=>trainDecisionTree([[0],[1]],[0,1],{minSamplesSplit:-1}),
+      ()=>trainMlp([[0],[1]],[0,1],{learningRate:NaN}),
+      ()=>trainLogistic([[0],[1]],[0,1],{lr:NaN}),
+      ()=>trainLogistic([[0],[1]],[0,1],{epochs:0})]);
     let threw=false;try{bad();}catch{threw=true;}
     return{family:kind,program:"train invalid data",status:threw?"FAIL":"DONE",
       detail:{threw},agree:threw};}
@@ -716,7 +742,7 @@ async function rawMcp(lines,expectResponses){
       try{responses.push(JSON.parse(line));}catch{responses.push({unparsed:line});}}});
   try{
     for(const line of lines)proc.stdin.write(line+"\n");
-    const deadline=Date.now()+1000;
+    const deadline=Date.now()+5000;
     while(responses.length<expectResponses&&Date.now()<deadline)
       await new Promise(res=>setTimeout(res,10));
     return responses;
@@ -1055,8 +1081,9 @@ async function registryExperiment(r,idx,dir){
         agree:mirrorExact&&installOk};}
     if(kind==="registry-tamper-install"){
       fs.appendFileSync(path.join(registryDir,"lib","1.0.0","package.jerusalem"),"PRINT [999]\n");
-      await fetchPackage(baseUrl,"lib","1.0.0",mirror);
-      let threw=false;try{installPackage({name:"lib",version:"1.0.0",registryDir:mirror,installDir});}
+      let threw=false;
+      try{await fetchPackage(baseUrl,"lib","1.0.0",mirror);
+        installPackage({name:"lib",version:"1.0.0",registryDir:mirror,installDir});}
       catch{threw=true;}
       return{family:kind,program:"fetch tampered package then install",status:threw?"FAIL":"DONE",
         detail:{threw,installedFile:fs.existsSync(path.join(installDir,"lib.jerusalem")),
@@ -1071,8 +1098,9 @@ async function registryExperiment(r,idx,dir){
         publicKey:identity.publicKey};
       fs.writeFileSync(path.join(registryDir,"lib","1.0.0","package.jerusalem"),evil);
       fs.writeFileSync(path.join(registryDir,"lib","1.0.0","manifest.json"),JSON.stringify(manifest,null,2));
-      await fetchPackage(baseUrl,"lib","1.0.0",mirror);
-      let threw=false;try{installPackage({name:"lib",version:"1.0.0",registryDir:mirror,installDir});}
+      let threw=false;
+      try{await fetchPackage(baseUrl,"lib","1.0.0",mirror);
+        installPackage({name:"lib",version:"1.0.0",registryDir:mirror,installDir});}
       catch{threw=true;}
       return{family:kind,program:"fetch signed acting package then install",status:threw?"FAIL":"DONE",
         detail:{threw,installedFile:fs.existsSync(path.join(installDir,"lib.jerusalem")),

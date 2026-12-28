@@ -11,6 +11,8 @@ export function parse(text){
     const [,head,operator,depth,frame]=m;
     if(!HEADS.includes(head))throw new ParseError(`line ${i+1}: unknown head ${head}`);
     if(frame===undefined&&!["END","ELSE"].includes(head))throw new ParseError(`line ${i+1}: missing frame`);
+    // ELSE/END take no frame: extra parts are never silently ignored.
+    if(frame!==undefined&&["END","ELSE"].includes(head))throw new ParseError(`line ${i+1}: ${head} takes no frame`);
     const frameText=frame??"";
     if(frame!==undefined&&!frame.trim())throw new ParseError(`line ${i+1}: empty frame`);
     if(frameText.includes("[")||frameText.includes("]"))throw new ParseError(`line ${i+1}: nested frame not allowed in v0.1`);

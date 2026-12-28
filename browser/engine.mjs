@@ -12,7 +12,7 @@
 // call stack; sum coerces with Number() like the interpreter (NaN for
 // non-numeric, never string concatenation); string literals are verbatim
 // (no escape processing), matching the interpreter tokenizer.
-const STEP_CAP = 100000;
+const STEP_CAP = 1000000;
 const hasOwn = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
 const setOwn = (o, k, v) => Object.defineProperty(o, k,
   { value: v, enumerable: true, writable: true, configurable: true });
@@ -27,7 +27,7 @@ function splitTop(s) {
     if (ch === "," && depth === 0) { parts.push(cur.trim()); cur = ""; continue; }
     cur += ch;
   }
-  if (cur.trim() !== "") parts.push(cur.trim());
+  parts.push(cur.trim());
   return parts;
 }
 
@@ -38,8 +38,11 @@ function tokenize(s) {
     const c = s[i];
     if (/\s/.test(c)) { i++; continue; }
     if (/[0-9]/.test(c) || (c === "." && /[0-9]/.test(s[i + 1] || ""))) {
-      let j = i; while (j < s.length && /[0-9.]/.test(s[j])) j++;
-      toks.push({ t: "num", v: Number(s.slice(i, j)) }); i = j; continue;
+      const m = s.slice(i).match(/^(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?/);
+      const text = m[0], after = s[i + text.length] || "";
+      if (/[0-9A-Za-z_.]/.test(after))
+        throw new Error("malformed number in expression: " + s.slice(i, i + text.length + 1));
+      toks.push({ t: "num", v: Number(text) }); i += text.length; continue;
     }
     if (c === '"' || c === "'") {
       // B-07: verbatim literal, no escape processing (interpreter parity).
@@ -59,25 +62,40 @@ function tokenize(s) {
   return toks;
 }
 const PREC = { "||": 1, "&&": 2, "==": 3, "!=": 3, "<": 4, "<=": 4, ">": 4, ">=": 4, "+": 5, "-": 5, "*": 6, "/": 6, "%": 6 };
+const NAME_RE = /^[a-z][a-z0-9_]*$/;
+const FIELD_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
+const isValidName = n => NAME_RE.test(n) && !["true","false","while","from","to"].includes(n);
 function parseExpr(s) {
-  const toks = tokenize(s); let pos = 0;
+  const toks = tokenize(s); let pos = 0, depth = 0;
+  if (toks.length > 2048) throw new Error("expression too large (" + toks.length + " tokens, max 2048)");
+  if (!toks.length) throw new Error("empty expression");
   const peek = () => toks[pos];
   function primary() {
     const tk = toks[pos++];
     if (!tk) throw new Error("empty expression");
     if (tk.t === "num" || tk.t === "str") return { k: "lit", v: tk.v };
-    if (tk.t === "op" && tk.v === "(") { const e = binary(0); expect(")"); return e; }
-    if (tk.t === "op" && (tk.v === "!" || tk.v === "-")) return { k: "un", op: tk.v, a: primary() };
+    if (tk.t === "op" && tk.v === "(") {
+      if (++depth > 128) throw new Error("expression nested too deeply");
+      const e = binary(0); expect(")"); depth--; return e;
+    }
+    if (tk.t === "op" && (tk.v === "!" || tk.v === "-")) {
+      if (++depth > 128) throw new Error("expression nested too deeply");
+      const a = primary(); depth--; return { k: "un", op: tk.v, a };
+    }
     if (tk.t === "id") {
       if (tk.v === "true") return { k: "lit", v: true };
       if (tk.v === "false") return { k: "lit", v: false };
-      let node = { k: "var", name: tk.v };
+      if (!isValidName(tk.v))
+        throw new Error("unknown variable (invalid or reserved name): " + tk.v);
+      let node = { k: "var", name: tk.v }, display = tk.v;
       for (;;) {
-        if (peek()?.v === ".") { pos++; const f = toks[pos++]; if (!f || f.t !== "id") throw new Error("field name expected after ."); node = { k: "field", a: node, name: f.v }; }
+        if (peek()?.v === ".") { pos++; const f = toks[pos++]; if (!f || f.t !== "id" || !FIELD_RE.test(f.v)) throw new Error("field name expected after ."); node = { k: "field", a: node, name: f.v }; display += "." + f.v; }
         else if (peek()?.v === "(") {
           pos++; const args = [];
+          if (++depth > 128) throw new Error("expression nested too deeply");
           if (peek()?.v !== ")") { args.push(binary(0)); while (peek()?.v === ",") { pos++; args.push(binary(0)); } }
-          expect(")"); node = { k: "call", fn: node, args };
+          expect(")"); depth--;
+          return { k: "call", fn: node, args, name: display };
         } else break;
       }
       return node;
@@ -97,6 +115,16 @@ function parseExpr(s) {
   }
   const e = binary(0);
   if (pos < toks.length) throw new Error("trailing tokens in expression: " + s);
+  const CMP = ["==", "!=", "<", ">", "<=", ">="];
+  (function walk(n) {
+    if (!n || typeof n !== "object") return;
+    if (n.k === "bin" && CMP.includes(n.op) &&
+        ((n.a.k === "bin" && CMP.includes(n.a.op)) ||
+         (n.b.k === "bin" && CMP.includes(n.b.op))))
+      throw new Error("chained comparisons are not allowed; use &&");
+    walk(n.a); walk(n.b); walk(n.fn);
+    if (n.args) n.args.forEach(walk);
+  })(e);
   return e;
 }
 
@@ -112,24 +140,185 @@ class Env {
   define(name, value) { this.vars.set(name, value); }
 }
 
-export function runJerusalem(source) {
-  const lines = source.split("\n").map(s => s.trim()).filter(Boolean)
-    .map(line => {
-      const m = line.match(/^([A-Z]+)(?:\s*\[([\s\S]*)\])?$/);
-      if (!m) throw new Error("bad line: " + line);
-      return { head: m[1], frame: (m[2] ?? "").trim() };
-    });
-  // B-04: RETURN outside FN fails closed before execution (validator parity).
-  {
-    const stack = [];
-    for (const { head } of lines) {
-      if (["LOOP", "WHEN", "FN", "MODULE"].includes(head)) stack.push(head);
-      else if (head === "END") stack.pop();
-      else if (head === "RETURN" && !stack.includes("FN"))
-        throw new Error("RETURN outside FN");
+
+// --- gate: duplicate of src/validator.mjs canonical semantics ---
+// The browser engine is standalone (no Node imports), so the gate is
+// duplicated here; parity tests pin the two to the same verdicts.
+// Raw PRINT without ASL/GOAL/HOLD/REPORT, duplicate GOAL, lines after
+// REPORT, malformed LOOP/FN/names, empty/extra parts and malformed
+// expressions all fail closed before execution. ACT/host heads still
+// fail closed at execution (detention is the Node runtime's job).
+const HEADS = ["ASL","JSD","LSN","ATH","BSM","MRK","TNQ","SHK","HRB","ILT","BRZ","HDD","BAD","NZR",
+  "GOAL","PLAN","ACT","ASK","HOLD","LINK","VERIFY","REPORT","REMEMBER","DELEGATE","STOP",
+  "CONTEXT","TARGET","PREDICT","ENERGY","ROLLOUT","COST",
+  "SET","WHEN","ELSE","LOOP","END","FN","RETURN","PRINT","LIST","PUSH","SETAT","MODULE","RECORD","SETF","IMPORT","INTERFACE"];
+const BUILTIN_ARITY = {get:2,len:1,sum:1,getf:2,abs:1,min:2,max:2,sqrt:1,floor:1,ceil:1,round:1,pow:2,
+  upper:1,lower:1,trim:1,tlen:1,contains:2,starts:2,ends:2,split:2,join:2,reverse:1,sort:1,avg:1,
+  maxlist:1,minlist:1,tojson:1,fromjson:1,substr:3,indexof:2,charat:2,chr:1,codeat:2};
+function gate(source) {
+  const lines = [];
+  String(source).split(/\r?\n/).forEach((raw, i) => {
+    const t = raw.trim();
+    if (!t || t.startsWith("#")) return;
+    const m = t.match(/^([A-Z]+)(?:\s+([!?>~&]))?(?:\s+@([NKSJ]))?(?:\s*\[(.*)\])?$/);
+    if (!m) throw new Error(`gate blocked: line ${i + 1}: bad form: ${t}`);
+    const [, head, operator, depth, frame] = m;
+    if (!HEADS.includes(head)) throw new Error(`gate blocked: line ${i + 1}: unknown head ${head}`);
+    if (frame === undefined && !["END", "ELSE"].includes(head))
+      throw new Error(`gate blocked: line ${i + 1}: missing frame`);
+    if (frame !== undefined && ["END", "ELSE"].includes(head))
+      throw new Error(`gate blocked: line ${i + 1}: ${head} takes no frame`);
+    const frameText = frame ?? "";
+    if (frame !== undefined && !frame.trim())
+      throw new Error(`gate blocked: line ${i + 1}: empty frame`);
+    if (frameText.includes("[") || frameText.includes("]"))
+      throw new Error(`gate blocked: line ${i + 1}: nested frame not allowed in v0.1`);
+    lines.push({ head, operator: operator || null, depth: depth || null, frame: frameText.trim() });
+  });
+  if (!lines.length) throw new Error("gate blocked: empty program");
+  const heads = lines.map(l => l.head);
+  const fail = r => { throw new Error("gate blocked: " + r); };
+  if (heads[0] !== "ASL") fail("ASL gate must be first");
+  for (const once of ["ASL", "GOAL", "REPORT"])
+    if (heads.filter(h => h === once).length > 1) fail(`duplicate ${once}`);
+  if (!heads.includes("GOAL")) fail("GOAL required");
+  if (!heads.includes("REPORT")) fail("REPORT required");
+  if (heads[heads.length - 1] !== "REPORT" && heads[heads.length - 1] !== "STOP")
+    fail("REPORT or STOP must be last");
+  const src = (lines[0].frame.split(":")[0] || "").trim().toLowerCase();
+  if (!["creator", "system", "agent", "external"].includes(src))
+    fail("ASL source must be one of creator/system/agent/external");
+  let seenStop = false;
+  for (const l of lines) {
+    if (seenStop) fail("nothing may follow STOP");
+    if ((l.head === "SHK" || l.head === "TNQ") && !l.depth)
+      fail(`${l.head} requires depth @N/@K/@S/@J`);
+    if (l.head === "STOP") seenStop = true;
+  }
+  const userNames = new Set();
+  for (const l of lines) {
+    let m;
+    if (l.head === "FN") l.frame.trim().split(/\s+/).forEach(n => userNames.add(n));
+    if (["SET", "LIST", "RECORD"].includes(l.head) && (m = l.frame.match(/^([a-z][a-z0-9_]*)/))) userNames.add(m[1]);
+    if (l.head === "MODULE" || l.head === "IMPORT") userNames.add(l.frame.trim());
+    if (l.head === "LOOP" && (m = l.frame.match(/^([a-z][a-z0-9_]*)\s+from\s+/))) userNames.add(m[1]);
+  }
+  const checkExpr = (srcText, what) => {
+    let ast;
+    try { ast = parseExpr(srcText); } catch (e) { fail(`${what}: ${e.message}`); }
+    (function walk(n) {
+      if (!n || typeof n !== "object") return;
+      if (n.k === "call" && n.fn.k === "var" && hasOwn(BUILTIN_ARITY, n.fn.name) &&
+          !userNames.has(n.fn.name) && n.args.length !== BUILTIN_ARITY[n.fn.name])
+        fail(`${what}: ${n.fn.name} expects ${BUILTIN_ARITY[n.fn.name]} args, got ${n.args.length}`);
+      walk(n.a); walk(n.b); walk(n.fn);
+      if (n.args) n.args.forEach(walk);
+    })(ast);
+  };
+  const stack = [];
+  const inModuleBody = () => {
+    for (let i = stack.length - 1; i >= 0; i--) {
+      if (stack[i].head === "FN") return false;
+      if (stack[i].head === "MODULE") return true;
+    }
+    return false;
+  };
+  for (const l of lines) {
+    if (inModuleBody() && !["FN", "WHEN", "ELSE", "LOOP", "END"].includes(l.head))
+      fail(`MODULE body may only define FN, got ${l.head}`);
+    if (l.head === "WHEN") { checkExpr(l.frame, "WHEN"); stack.push({ head: "WHEN", elseSeen: false }); }
+    else if (l.head === "LOOP") {
+      const wh = l.frame.match(/^while\s+(.+)$/s);
+      const counted = l.frame.match(/^(\S+)\s+from\s+(.+)\s+to\s+(.+)$/s);
+      if (wh) checkExpr(wh[1], "LOOP while");
+      else if (counted) {
+        if (!isValidName(counted[1])) fail(`LOOP variable name invalid: ${counted[1]}`);
+        checkExpr(counted[2], "LOOP from"); checkExpr(counted[3], "LOOP to");
+      } else fail("LOOP needs [i from a to b] or [while expr]");
+      stack.push({ head: "LOOP" });
+    } else if (l.head === "FN") {
+      const parts = l.frame.trim().split(/\s+/);
+      if (!isValidName(parts[0])) fail(`FN name invalid: ${parts[0]}`);
+      const seen = new Set();
+      for (const param of parts.slice(1)) {
+        if (!isValidName(param)) fail(`FN parameter name invalid: ${param}`);
+        if (seen.has(param)) fail(`duplicate FN parameter ${param}`);
+        seen.add(param);
+      }
+      stack.push({ head: "FN" });
+    } else if (l.head === "MODULE") {
+      if (stack.length) fail("MODULE must be top-level (no nested MODULE, none inside FN/WHEN/LOOP)");
+      if (!isValidName(l.frame.trim())) fail("MODULE needs [name]");
+      stack.push({ head: "MODULE" });
+    } else if (l.head === "ELSE") {
+      const top = stack[stack.length - 1];
+      if (!top || top.head !== "WHEN") fail("ELSE without WHEN");
+      if (top.elseSeen) fail("duplicate ELSE in WHEN block");
+      top.elseSeen = true;
+    } else if (l.head === "END") {
+      if (!stack.length) fail("END without block");
+      stack.pop();
+    } else if (l.head === "RETURN") {
+      if (!stack.some(x => x.head === "FN")) fail("RETURN outside FN");
+      checkExpr(l.frame, "RETURN");
+    } else if (l.head === "SET") {
+      const m = l.frame.match(/^(\S+)\s*=\s*(.+)$/s);
+      if (!m || !isValidName(m[1])) fail("SET needs [name = expression]");
+      checkExpr(m[2], "SET");
+    } else if (l.head === "PRINT") checkExpr(l.frame, "PRINT");
+    else if (l.head === "LIST") {
+      const m = l.frame.match(/^(\S+)\s*=\s*(.*)$/s);
+      if (!m || !isValidName(m[1])) fail("LIST needs [name = values]");
+      if (m[2].trim()) for (const item of splitTop(m[2])) {
+        if (!item) fail("LIST has an empty item");
+        checkExpr(item, "LIST");
+      }
+    } else if (l.head === "PUSH") {
+      const parts = splitTop(l.frame);
+      if (parts.length !== 2 || !isValidName(parts[0]) || !parts[1]) fail("PUSH needs [name, value]");
+      checkExpr(parts[1], "PUSH");
+    } else if (l.head === "SETAT") {
+      const parts = splitTop(l.frame);
+      if (parts.length !== 3 || !isValidName(parts[0]) || !parts[1] || !parts[2]) fail("SETAT needs [name, index, value]");
+      checkExpr(parts[1], "SETAT index"); checkExpr(parts[2], "SETAT value");
+    } else if (l.head === "INTERFACE") {
+      if (!/^[A-Z][A-Za-z0-9_]*(\s+extends\s+[A-Z][A-Za-z0-9_]*)?\s*=\s*[A-Za-z_][A-Za-z0-9_]*\s*:\s*\w+(\s*,\s*[A-Za-z_][A-Za-z0-9_]*\s*:\s*\w+)*$/.test(l.frame))
+        fail("INTERFACE needs [Name = field: type, ...]");
+    } else if (l.head === "RECORD") {
+      const m = l.frame.match(/^(\S+?)(?:\s*:\s*[A-Z][A-Za-z0-9_]*)?\s*=\s*(.*)$/s);
+      if (!m || !isValidName(m[1])) fail("RECORD needs [name = field: value, ...]");
+      if (m[2].trim()) for (const part of splitTop(m[2])) {
+        const fm = part.match(/^([A-Za-z_][A-Za-z0-9_]*)\s*:\s*(.+)$/s);
+        if (!fm) fail(`RECORD field needs name: value, got ${part}`);
+        checkExpr(fm[2], "RECORD");
+      }
+    } else if (l.head === "SETF") {
+      const parts = splitTop(l.frame);
+      if (parts.length !== 3 || !isValidName(parts[0]) || !FIELD_RE.test(parts[1]) || !parts[2])
+        fail("SETF needs [name, field, value]");
+      checkExpr(parts[2], "SETF");
+    } else if (l.head === "IMPORT") {
+      if (!/^[a-z][a-z0-9_-]*$/.test(l.frame.trim())) fail("IMPORT needs [module-name]");
+    } else if (l.head === "VERIFY") {
+      // VERIFY ? [words]: agent natural-language assertion; gate-valid,
+      // execution fails closed (never mechanically claimed as passed).
+      if (l.operator !== "?" && !/^last\s*==\s*\S/.test(l.frame) && !/^contains:\s*\S/.test(l.frame))
+        checkExpr(l.frame, "VERIFY");
     }
   }
-  const out = []; let steps = 0;
+  if (stack.length) fail(`unclosed block ${stack[stack.length - 1].head}`);
+  const report = lines.find(l => l.head === "REPORT");
+  if (report) {
+    const ws = report.frame.toLowerCase().match(/[a-z]+/g) || [];
+    if (!(ws.includes("proof") && ws.includes("ledger") && !ws.includes("no")))
+      fail("REPORT must carry [ledger, proof]");
+  }
+  return lines;
+}
+
+export function runJerusalem(source) {
+  const lines = gate(source);
+  const out = []; let steps = 0, last = null;
   const step = () => { if (++steps > STEP_CAP) throw new Error("step cap exceeded (possible infinite loop)"); };
 
   const global = new Env();
@@ -164,12 +353,12 @@ export function runJerusalem(source) {
     starts: (s, part) => String(s).startsWith(String(part)),
     ends: (s, part) => String(s).endsWith(String(part)),
     split: (s, sep) => String(s).split(String(sep)),
-    join: (list, sep) => list.map(String).join(String(sep)),
-    reverse: list => [...list].reverse(),
-    sort: list => [...list].sort((a, b) => Number(a) - Number(b)),
-    avg: list => list.reduce((a, x) => a + Number(x), 0) / list.length,
-    maxlist: list => Math.max(...list.map(Number)),
-    minlist: list => Math.min(...list.map(Number)),
+    join: (list, sep) => { if (!Array.isArray(list)) throw new Error("join needs a list"); return list.map(String).join(String(sep)); },
+    reverse: list => { if (!Array.isArray(list)) throw new Error("reverse needs a list"); return [...list].reverse(); },
+    sort: list => { if (!Array.isArray(list)) throw new Error("sort needs a list"); return [...list].sort((a, b) => Number(a) - Number(b)); },
+    avg: list => { if (!Array.isArray(list)) throw new Error("avg needs a list"); return list.reduce((a, x) => a + Number(x), 0) / list.length; },
+    maxlist: list => { if (!Array.isArray(list)) throw new Error("maxlist needs a list"); return Math.max(...list.map(Number)); },
+    minlist: list => { if (!Array.isArray(list)) throw new Error("minlist needs a list"); return Math.min(...list.map(Number)); },
     tojson: x => JSON.stringify(x),
     fromjson: s => JSON.parse(String(s)),
     substr: (s, a, b) => String(s).slice(a, b),
@@ -223,7 +412,9 @@ export function runJerusalem(source) {
         return;
       case "un":
         if (fr.stage === 0) { fr.stage = 1; stack.push({ k: "eval", node: node.a, env, stage: 0 }); }
-        else { stack.pop(); const v = values.pop(); values.push(node.op === "!" ? !v : -v); }
+        else { stack.pop(); const v = values.pop();
+          if (node.op === "!") values.push(!v);
+          else { if (typeof v !== "number") throw new Error("unary - needs a number, got " + (v === null ? "null" : Array.isArray(v) ? "list" : typeof v)); values.push(-v); } }
         return;
       case "bin": {
         if (fr.stage === 0) { fr.stage = 1; stack.push({ k: "eval", node: node.a, env, stage: 0 }); return; }
@@ -244,18 +435,29 @@ export function runJerusalem(source) {
         const b = values.pop();
         if (node.op === "&&" || node.op === "||") { values.push(Boolean(b)); return; }
         const a = fr.left;
+        const tn = v => v === null ? "null" : Array.isArray(v) ? "list" : typeof v;
         switch (node.op) {
-          case "+": values.push((typeof a === "string" || typeof b === "string") ? String(a) + String(b) : a + b); return;
-          case "-": values.push(a - b); return;
-          case "*": values.push(a * b); return;
-          case "/": if (b === 0) throw new Error("division by zero"); values.push(a / b); return;
-          case "%": if (b === 0) throw new Error("division by zero"); values.push(a % b); return;
+          case "+":
+            if (typeof a === "number" && typeof b === "number") { values.push(a + b); return; }
+            if ((typeof a === "string" || typeof b === "string") &&
+                ["string", "number", "boolean"].includes(typeof a) &&
+                ["string", "number", "boolean"].includes(typeof b)) { values.push(String(a) + String(b)); return; }
+            throw new Error("+ needs numbers or string concatenation, got " + tn(a) + " + " + tn(b));
+          case "-": case "*": case "/": case "%":
+            if (typeof a !== "number" || typeof b !== "number")
+              throw new Error(node.op + " needs numbers, got " + tn(a) + " " + node.op + " " + tn(b));
+            if ((node.op === "/" || node.op === "%") && b === 0)
+              throw new Error(node.op === "/" ? "division by zero" : "modulo by zero");
+            values.push(node.op === "-" ? a - b : node.op === "*" ? a * b : node.op === "/" ? a / b : a % b);
+            return;
           case "==": values.push(a === b); return;
           case "!=": values.push(a !== b); return;
-          case "<": values.push(a < b); return;
-          case "<=": values.push(a <= b); return;
-          case ">": values.push(a > b); return;
-          case ">=": values.push(a >= b); return;
+          case "<": case ">": case "<=": case ">=":
+            if (!((typeof a === "number" && typeof b === "number") ||
+                  (typeof a === "string" && typeof b === "string")))
+              throw new Error(node.op + " needs two numbers or two strings, got " + tn(a) + " " + node.op + " " + tn(b));
+            values.push(node.op === "<" ? a < b : node.op === ">" ? a > b : node.op === "<=" ? a <= b : a >= b);
+            return;
         }
         throw new Error("bad operator " + node.op);
       }
@@ -275,7 +477,7 @@ export function runJerusalem(source) {
         // invoke
         stack.pop();
         const fn = fr.fnVal;
-        if (typeof fn !== "function") throw new Error("not callable");
+        if (typeof fn !== "function") throw new Error("not callable: " + (node.name || ""));
         if (fn.__jerusalem) {
           const { name, params, bodyStart, bodyEnd, defEnv } = fn.__jerusalem;
           if (fr.args.length !== params.length)
@@ -285,6 +487,8 @@ export function runJerusalem(source) {
           stack.push({ k: "callReturn" });
           stack.push({ k: "exec", pc: bodyStart, end: bodyEnd, env: local, moduleObj: null });
         } else {
+          if (fr.args.length !== fn.length)
+            throw new Error((node.name || "function") + " expects " + fn.length + " args, got " + fr.args.length);
           values.push(fn(...fr.args));
         }
         return;
@@ -296,44 +500,50 @@ export function runJerusalem(source) {
   function stepExec(fr) {
     if (fr.pc >= fr.end) { stack.pop(); return; }
     step();
-    const { head, frame } = lines[fr.pc];
+    const { head, frame, operator } = lines[fr.pc];
     const env = fr.env, moduleObj = fr.moduleObj;
-    if (["ASL", "GOAL", "HOLD", "REPORT", "DOUBT"].includes(head)) { fr.pc++; return; }
+    if (["ASL", "GOAL", "HOLD", "REPORT", "INTERFACE"].includes(head)) { fr.pc++; return; }
     if (head === "SET") {
-      const m = frame.match(/^(\w+)\s*=\s*(.+)$/); if (!m) throw new Error("bad SET: " + frame);
-      fr.pc++; evalThen(m[2], env, v => env.set(m[1], v));
+      const m = frame.match(/^([a-z][a-z0-9_]*)\s*=\s*(.+)$/s); if (!m) throw new Error("bad SET: " + frame);
+      fr.pc++; evalThen(m[2], env, v => { env.set(m[1], v); last = v; });
     } else if (head === "PRINT") {
-      fr.pc++; evalThen(frame, env, v => out.push(v));
+      fr.pc++; evalThen(frame, env, v => { last = v; out.push(v); });
     } else if (head === "VERIFY") {
-      fr.pc++; evalThen(frame, env, v => { if (!v) throw new Error("VERIFY failed: " + frame); });
-    } else if (head === "LIST") {
-      const m = frame.match(/^(\w+)\s*=\s*(.*)$/); if (!m) throw new Error("bad LIST: " + frame);
+      if (operator === "?") throw new Error("VERIFY ? natural-language assertion cannot be mechanically verified");
       fr.pc++;
-      evalAllThen(m[2] ? splitTop(m[2]) : [], env, vals => env.define(m[1], vals));
+      const eq = frame.match(/^last\s*==\s*(.*)$/s);
+      const has = frame.match(/^contains:\s*(.*)$/s);
+      if (eq) { if (String(last) !== eq[1].trim()) throw new Error("VERIFY failed: " + frame); }
+      else if (has) { if (!String(last).includes(has[1].trim())) throw new Error("VERIFY failed: " + frame); }
+      else evalThen(frame, env, v => { if (!v) throw new Error("VERIFY failed: " + frame); });
+    } else if (head === "LIST") {
+      const m = frame.match(/^([a-z][a-z0-9_]*)\s*=\s*(.*)$/s); if (!m) throw new Error("bad LIST: " + frame);
+      fr.pc++;
+      evalAllThen(m[2].trim() ? splitTop(m[2]) : [], env, vals => { env.define(m[1], vals); last = vals; });
     } else if (head === "PUSH") {
       const [name, e] = splitTop(frame); const a = env.get(name.trim());
       if (!Array.isArray(a)) throw new Error("PUSH on non-list");
-      fr.pc++; evalThen(e, env, v => a.push(v));
+      fr.pc++; evalThen(e, env, v => { a.push(v); last = a; });
     } else if (head === "SETAT") {
       const [name, ie, e] = splitTop(frame); const a = env.get(name.trim());
       fr.pc++;
-      evalThen(ie, env, i => { bounds(a, i); evalThen(e, env, v => { a[i] = v; }); });
+      evalThen(ie, env, i => { bounds(a, i); evalThen(e, env, v => { a[i] = v; last = a; }); });
     } else if (head === "RECORD") {
-      const m = frame.match(/^(\w+)\s*=\s*(.*)$/); if (!m) throw new Error("bad RECORD: " + frame);
-      const fields = (m[2] ? splitTop(m[2]) : []).map(part => {
-        const fm = part.match(/^(\w+)\s*:\s*(.+)$/); if (!fm) throw new Error("bad RECORD field: " + part);
+      const m = frame.match(/^([a-z][a-z0-9_]*)(?:\s*:\s*[A-Z][A-Za-z0-9_]*)?\s*=\s*(.*)$/s); if (!m) throw new Error("bad RECORD: " + frame);
+      const fields = (m[2].trim() ? splitTop(m[2]) : []).map(part => {
+        const fm = part.match(/^([A-Za-z_][A-Za-z0-9_]*)\s*:\s*(.+)$/s); if (!fm) throw new Error("bad RECORD field: " + part);
         return fm;
       });
       fr.pc++;
       evalAllThen(fields.map(fm => fm[2]), env, vals => {
         const rec = {};
         fields.forEach((fm, i) => setOwn(rec, fm[1], vals[i]));
-        env.define(m[1], rec);
+        env.define(m[1], rec); last = rec;
       });
     } else if (head === "SETF") {
       const [name, field, e] = splitTop(frame); const r = env.get(name.trim());
       if (!r || typeof r !== "object" || Array.isArray(r)) throw new Error("SETF on non-record");
-      fr.pc++; evalThen(e, env, v => setOwn(r, field.trim(), v));
+      fr.pc++; evalThen(e, env, v => { setOwn(r, field.trim(), v); last = r; });
     } else if (head === "WHEN") {
       const { elseAt, end: e2 } = block(fr.pc);
       const bodyStart = fr.pc + 1;
@@ -345,11 +555,13 @@ export function runJerusalem(source) {
     } else if (head === "LOOP") {
       const { end: e2 } = block(fr.pc);
       const bodyStart = fr.pc + 1;
-      const counted = frame.match(/^(\w+)\s+from\s+(.+)\s+to\s+(.+)$/);
-      const wh = frame.match(/^while\s+(.+)$/);
+      const counted = frame.match(/^([a-z][a-z0-9_]*)\s+from\s+(.+)\s+to\s+(.+)$/s);
+      const wh = frame.match(/^while\s+(.+)$/s);
       fr.pc = e2 + 1;
       if (counted) {
         evalAllThen([counted[2], counted[3]], env, ([from, to]) => {
+          if (typeof from !== "number" || typeof to !== "number")
+            throw new Error("LOOP bounds must be numbers");
           stack.push({ k: "loopCounted", varName: counted[1], cur: from, to,
             bodyStart, bodyEnd: e2, env, moduleObj });
         });
@@ -379,7 +591,7 @@ export function runJerusalem(source) {
         values.push(value);
       };
       if (frame) evalThen(frame, env, unwind);
-      else unwind(undefined);
+      else unwind(null);
     } else {
       throw new Error("browser engine fails closed on: " + head);
     }
@@ -391,7 +603,7 @@ export function runJerusalem(source) {
     if (fr.k === "exec") stepExec(fr);
     else if (fr.k === "eval") stepEval(fr);
     else if (fr.k === "cont") { stack.pop(); fr.fn(values.pop()); }
-    else if (fr.k === "callReturn") { stack.pop(); values.push(undefined); }
+    else if (fr.k === "callReturn") { stack.pop(); values.push(null); }
     else if (fr.k === "loopCounted") {
       step();
       // B-03: mirror the interpreter: var = cur before the check, cur

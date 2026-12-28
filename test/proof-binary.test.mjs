@@ -13,11 +13,11 @@ test("signed proof verifies, tamper fails",async()=>{
   const r=await createRuntime({tools:demoTools}).run(PROG);
   const id=createIdentity();
   const bundle=signProof({proof:r.proof,program:PROG,status:r.status},id);
-  assert.equal(verifySignedProof(bundle),true);
-  assert.equal(verifySignedProof({...bundle,status:"FAIL"}),false);
-  assert.equal(verifySignedProof({...bundle,proof:"0".repeat(64)}),false);
+  assert.equal(verifySignedProof(bundle,{publicKey:id.publicKey}),true);
+  assert.equal(verifySignedProof({...bundle,status:"FAIL"},{publicKey:id.publicKey}),false);
+  assert.equal(verifySignedProof({...bundle,proof:"0".repeat(64)},{publicKey:id.publicKey}),false);
   const other=createIdentity();
-  assert.equal(verifySignedProof({...bundle,publicKey:other.publicKey}),false);
+  assert.equal(verifySignedProof({...bundle,publicKey:other.publicKey},{publicKey:id.publicKey}),false);
 });
 test("binary face round-trips examples",()=>{
   for(const f of ["examples/program.jerusalem","examples/arrays-modules.jerusalem",

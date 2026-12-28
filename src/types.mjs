@@ -30,14 +30,32 @@ export function checkTypes(text){
       const t=typeOf(m[3]);
       if(m[2]){const ann=m[2].match(/^list<(.+)>$/)?"list":m[2];
         if(t!=="unknown"&&ann!==t)errors.push(`${m[1]} annotated ${m[2]}, assigned ${t}`);
-        const g=m[2].match(/^list<(.+)>$/);if(g)elem[m[1]]=g[1];
+        // An annotation declares the type once: re-annotating with a
+        // different type is a type-changing reassignment, not a fresh
+        // declaration that silently overwrites the old type.
+        if(types[m[1]]&&types[m[1]]!==ann){
+          errors.push(`${m[1]} changes type ${types[m[1]]} -> ${ann}`);
+          continue;}
+        const g=m[2].match(/^list<(.+)>$/);
+        if(g&&elem[m[1]]&&elem[m[1]]!==g[1]){
+          errors.push(`${m[1]} changes type list<${elem[m[1]]}> -> list<${g[1]}>`);
+          continue;}
+        if(g)elem[m[1]]=g[1];
         types[m[1]]=ann;continue;}
-      if(types[m[1]]&&t!=="unknown"&&types[m[1]]!==t)errors.push(`${m[1]} changes type ${types[m[1]]} -> ${t}`);
-      if(t!=="unknown")types[m[1]]=t;}
+      if(types[m[1]]&&t!=="unknown"&&types[m[1]]!==t)
+        errors.push(`${m[1]} changes type ${types[m[1]]} -> ${t}`);
+      else if(t!=="unknown")types[m[1]]=t;}
     if(l.head==="LIST"){const m=l.frame.match(/^(\w+)(?:\s*:\s*(\w+))?\s*=\s*(.+)$/);
-      if(m){types[m[1]]="list";if(m[2]){elem[m[1]]=m[2];
-        for(const v of m[3].split(",")){const t=lit(v.trim());
-          if(t&&t!==m[2])errors.push(`${m[1]} is list<${m[2]}>, element ${v.trim()} is ${t}`);}}}}
+      if(m){
+        if(types[m[1]]&&types[m[1]]!=="list")
+          errors.push(`${m[1]} changes type ${types[m[1]]} -> list`);
+        else types[m[1]]="list";
+        if(m[2]&&elem[m[1]]&&elem[m[1]]!==m[2])
+          errors.push(`${m[1]} changes type list<${elem[m[1]]}> -> list<${m[2]}>`);
+        else if(m[2])elem[m[1]]=m[2];
+        const want=elem[m[1]];
+        if(want)for(const v of m[3].split(",")){const t=lit(v.trim());
+          if(t&&t!==want)errors.push(`${m[1]} is list<${want}>, element ${v.trim()} is ${t}`);}}}
     if(l.head==="PUSH"){const m=l.frame.match(/^(\w+)\s*,\s*(.+)$/);
       if(m&&elem[m[1]]){const t=typeOf(m[2]);
         if(t!=="unknown"&&t!==elem[m[1]])errors.push(`push ${t} into list<${elem[m[1]]}> ${m[1]}`);}}
@@ -50,19 +68,31 @@ export function checkTypes(text){
           if(fm)interfaces[m[1]][fm[1]]=fm[2];
           else errors.push(`bad interface field: ${f.trim()}`);}}}
     if(l.head==="RECORD"){const m=l.frame.match(/^(\w+)(?:\s*:\s*(\w+))?\s*=\s*(.+)$/);
-      if(m){types[m[1]]="record";shapes[m[1]]={};
+      if(m){
+        if(types[m[1]]&&types[m[1]]!=="record")
+          errors.push(`${m[1]} changes type ${types[m[1]]} -> record`);
+        else types[m[1]]="record";
+        const shape={};
         for(const f of m[3].split(",")){const fm=f.match(/^\s*(\w+)\s*:\s*(.+)$/);
-          if(fm)shapes[m[1]][fm[1]]=typeOf(fm[2]);}
+          if(fm)shape[fm[1]]=typeOf(fm[2]);}
+        let finalShape=shape;
         if(m[2]){const want=interfaces[m[2]];
           if(!want)errors.push(`${m[1]} annotated unknown interface ${m[2]}`);
           else{
             for(const [field,t] of Object.entries(want)){
-              if(!(field in shapes[m[1]]))errors.push(`${m[1]} missing ${m[2]}.${field}`);
-              else if(shapes[m[1]][field]!=="unknown"&&shapes[m[1]][field]!==t)
-                errors.push(`${m[1]}.${field} is ${shapes[m[1]][field]}, interface ${m[2]} wants ${t}`);}
-            for(const field of Object.keys(shapes[m[1]]))
+              if(!(field in shape))errors.push(`${m[1]} missing ${m[2]}.${field}`);
+              else if(shape[field]!=="unknown"&&shape[field]!==t)
+                errors.push(`${m[1]}.${field} is ${shape[field]}, interface ${m[2]} wants ${t}`);}
+            for(const field of Object.keys(shape))
               if(!(field in want))errors.push(`${m[1]}.${field} not in interface ${m[2]}`);
-            shapes[m[1]]={...want};}}}}
+            finalShape={...want};}}
+        // Fixed shape: redeclaring with a different shape is an error,
+        // and the original shape stays in force for later SETF checks.
+        const prev=shapes[m[1]];
+        if(prev&&(Object.keys(prev).length!==Object.keys(finalShape).length||
+            Object.entries(finalShape).some(([f,t])=>prev[f]&&t!=="unknown"&&prev[f]!==t)))
+          errors.push(`${m[1]} changes record shape`);
+        else shapes[m[1]]=finalShape;}}
     if(l.head==="SETF"){const m=l.frame.match(/^(\w+)\s*,\s*(\w+)\s*,\s*(.+)$/);
       if(m&&shapes[m[1]]){const want=shapes[m[1]][m[2]];
         if(!want)errors.push(`${m[1]} has no field ${m[2]} (fixed shape)`);

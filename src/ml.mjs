@@ -31,9 +31,31 @@ const majority=(y,classes)=>{
   const counts=countsOf(y,classes);let best=0;
   for(let i=1;i<classes.length;i++)if(counts[i]>counts[best])best=i;
   return classes[best];};
+// Probability/per-class objects are keyed by label, but distinct labels
+// can stringify alike (1 vs "1"): plain String(c) keys would collide and
+// silently overwrite each other. Colliding labels get typed keys
+// ("number:1" / "string:1"); non-colliding labels keep plain keys, so
+// predictProba(...).high and friends are unchanged.
+const labelKey=(classes,i)=>classes.some((d,j)=>j!==i&&
+  String(d)===String(classes[i]))
+  ?`${typeof classes[i]}:${String(classes[i])}`:String(classes[i]);
 const probaObj=(classes,counts)=>{
   const total=counts.reduce((a,b)=>a+b,0)||1;
-  return Object.fromEntries(classes.map((c,i)=>[String(c),counts[i]/total]));};
+  return Object.fromEntries(classes.map((c,i)=>[labelKey(classes,i),
+    counts[i]/total]));};
+// Unknown options fail closed: a typo'd option (learninRate, tree) must
+// not be silently ignored while the caller believes it took effect.
+function checkOpts(name,opts,allowed){
+  if(opts===null||typeof opts!=="object"||Array.isArray(opts))
+    throw new Error(`${name}: options must be an object`);
+  for(const k of Object.keys(opts))
+    if(!allowed.includes(k))throw new Error(`${name}: unknown option ${k}`);
+  return opts;
+}
+function checkSeed(name,seed){
+  if(!Number.isInteger(seed))
+    throw new Error(`${name}: seed must be an integer`);
+}
 const gini=(y,classes)=>{
   if(!y.length)return 0;
   return 1-countsOf(y,classes).reduce((a,n)=>a+(n/y.length)**2,0);};
@@ -78,16 +100,20 @@ const treeLeaf=(node,row)=>node.feature===undefined?node:
   treeLeaf(row[node.feature]<=node.threshold?node.left:node.right,row);
 const treeDepth=node=>node.feature===undefined?node.depth:
   Math.max(treeDepth(node.left),treeDepth(node.right));
-function checkTreeOpts(name,{maxDepth,minSamplesLeaf}){
+function checkTreeOpts(name,{maxDepth,minSamplesLeaf,minSamplesSplit}){
   if(!Number.isInteger(maxDepth)||maxDepth<0||maxDepth>64)
     throw new Error(`${name}: maxDepth must be an integer 0..64`);
   if(!Number.isInteger(minSamplesLeaf)||minSamplesLeaf<1)
     throw new Error(`${name}: minSamplesLeaf must be a positive integer`);
+  if(!Number.isInteger(minSamplesSplit)||minSamplesSplit<2)
+    throw new Error(`${name}: minSamplesSplit must be an integer >= 2`);
 }
-export function trainDecisionTree(X,y,{maxDepth=8,minSamplesLeaf=1,
-    minSamplesSplit=2}={}){
+export function trainDecisionTree(X,y,opts={}){
+  checkOpts("trainDecisionTree",opts,
+    ["maxDepth","minSamplesLeaf","minSamplesSplit"]);
+  const {maxDepth=8,minSamplesLeaf=1,minSamplesSplit=2}=opts;
   const d=validateData(X,y,"trainDecisionTree");
-  checkTreeOpts("trainDecisionTree",{maxDepth,minSamplesLeaf});
+  checkTreeOpts("trainDecisionTree",{maxDepth,minSamplesLeaf,minSamplesSplit});
   const classes=classesOf(y),importance=Array(d).fill(0);
   const tree=buildTree(X,y,classes,{maxDepth,minSamplesLeaf,minSamplesSplit,
     maxFeatures:null,rand:rng(1),importance});
@@ -101,10 +127,14 @@ export function trainDecisionTree(X,y,{maxDepth=8,minSamplesLeaf=1,
 }
 
 // --- Random forest: bootstrap rows + per-split feature subsampling ---
-export function trainRandomForest(X,y,{trees=25,maxDepth=8,minSamplesLeaf=1,
-    minSamplesSplit=2,seed=1,maxFeatures=null}={}){
+export function trainRandomForest(X,y,opts={}){
+  checkOpts("trainRandomForest",opts,["trees","maxDepth","minSamplesLeaf",
+    "minSamplesSplit","seed","maxFeatures"]);
+  const {trees=25,maxDepth=8,minSamplesLeaf=1,minSamplesSplit=2,seed=1,
+    maxFeatures=null}=opts;
   const d=validateData(X,y,"trainRandomForest");
-  checkTreeOpts("trainRandomForest",{maxDepth,minSamplesLeaf});
+  checkTreeOpts("trainRandomForest",{maxDepth,minSamplesLeaf,minSamplesSplit});
+  checkSeed("trainRandomForest",seed);
   if(!Number.isInteger(trees)||trees<1||trees>1000)
     throw new Error("trainRandomForest: trees must be an integer 1..1000");
   const mf=maxFeatures??Math.max(1,Math.round(Math.sqrt(d)));
@@ -122,18 +152,20 @@ export function trainRandomForest(X,y,{trees=25,maxDepth=8,minSamplesLeaf=1,
       oobVotes[i][classes.indexOf(treeLeaf(tree,row).label)]++;});
   }
   const total=importance.reduce((a,b)=>a+b,0);
-  const predictProba=x=>{
+  const votesFor=x=>{
     const row=validateRow(x,d,"trainRandomForest");
     const votes=Array(classes.length).fill(0);
     for(const tree of forest){
       const leaf=treeLeaf(tree,row),sum=leaf.counts.reduce((a,b)=>a+b,0)||1;
       leaf.counts.forEach((n,i)=>votes[i]+=n/sum);
     }
-    return probaObj(classes,votes);};
+    return votes;};
+  const predictProba=x=>probaObj(classes,votesFor(x));
+  // Argmax by class index, never by stringified proba key (1 vs "1").
   const predict=x=>{
-    const p=predictProba(x);let best=classes[0];
-    for(const c of classes)if(p[String(c)]>p[String(best)])best=c;
-    return best;};
+    const votes=votesFor(x);let best=0;
+    for(let i=1;i<votes.length;i++)if(votes[i]>votes[best])best=i;
+    return classes[best];};
   let oobCorrect=0,oobTotal=0;
   oobVotes.forEach((votes,i)=>{
     if(!votes.some(v=>v>0))return;oobTotal++;
@@ -146,7 +178,15 @@ export function trainRandomForest(X,y,{trees=25,maxDepth=8,minSamplesLeaf=1,
 }
 
 // --- MLP: tanh hidden layers, softmax output, full-batch gradient descent ---
-export function trainMlp(X,y,{hidden=[8],epochs=1000,lr=0.2,seed=1}={}){
+export function trainMlp(X,y,opts={}){
+  checkOpts("trainMlp",opts,["hidden","epochs","lr","learningRate","seed"]);
+  const {hidden=[8],epochs=1000,seed=1}=opts;
+  // learningRate is an alias for lr; supplying both with different
+  // values is ambiguous, and either spelling is validated the same.
+  if(opts.lr!==undefined&&opts.learningRate!==undefined&&
+     opts.lr!==opts.learningRate)
+    throw new Error("trainMlp: lr and learningRate disagree; pass one");
+  const lr=opts.learningRate??opts.lr??0.2;
   const d=validateData(X,y,"trainMlp");
   if(!Array.isArray(hidden)||!hidden.length||hidden.length>4||
      hidden.some(h=>!Number.isInteger(h)||h<1||h>256))
@@ -154,7 +194,8 @@ export function trainMlp(X,y,{hidden=[8],epochs=1000,lr=0.2,seed=1}={}){
   if(!Number.isInteger(epochs)||epochs<1||epochs>100000)
     throw new Error("trainMlp: epochs must be an integer 1..100000");
   if(typeof lr!=="number"||!Number.isFinite(lr)||lr<=0||lr>5)
-    throw new Error("trainMlp: lr must be finite, 0<lr<=5");
+    throw new Error("trainMlp: lr (learningRate) must be finite, 0<lr<=5");
+  checkSeed("trainMlp",seed);
   const classes=classesOf(y);
   if(classes.length<2)throw new Error("trainMlp: needs at least 2 classes");
   const mean=Array.from({length:d},(_,j)=>X.reduce((a,r)=>a+r[j],0)/X.length);
@@ -212,14 +253,15 @@ export function trainMlp(X,y,{hidden=[8],epochs=1000,lr=0.2,seed=1}={}){
         for(let j=0;j<W[l][a2].length;j++)W[l][a2][j]-=lr*gW[l][a2][j]/Z.length;
       }
   }
-  const predictProba=x=>{
+  const outFor=x=>{
     const row=validateRow(x,d,"trainMlp").map((v,j)=>(v-mean[j])/std[j]);
-    const out=forward(row).at(-1);
-    return Object.fromEntries(classes.map((c,i)=>[String(c),out[i]]));};
+    return forward(row).at(-1);};
+  const predictProba=x=>probaObj(classes,outFor(x));
+  // Argmax by class index, never by stringified proba key (1 vs "1").
   const predict=x=>{
-    const p=predictProba(x);let best=classes[0];
-    for(const c of classes)if(p[String(c)]>p[String(best)])best=c;
-    return best;};
+    const out=outFor(x);let best=0;
+    for(let i=1;i<out.length;i++)if(out[i]>out[best])best=i;
+    return classes[best];};
   return {classes,predict,predictProba,loss,hidden:[...hidden],seed,n:X.length,
     weights:W,biases:B,mean,std,
     accuracy:X.reduce((a,r,i)=>a+(predict(r)===y[i]?1:0),0)/X.length};
@@ -233,18 +275,19 @@ export function evaluateClassifier(yTrue,yPred){
   const idx=new Map(labels.map((l,i)=>[l,i]));
   const matrix=labels.map(()=>labels.map(()=>0));
   yTrue.forEach((t,i)=>matrix[idx.get(t)][idx.get(yPred[i])]++);
-  const perClass={};
-  labels.forEach((label,i)=>{
+  // Typed keys on stringify-collision (1 vs "1"); fromEntries so a
+  // "__proto__" label is an own property, not a prototype mutation.
+  const perClassEntries=labels.map((label,i)=>{
     const tp=matrix[i][i];
     const fp=matrix.reduce((a,row)=>a+row[i],0)-tp;
     const fn=matrix[i].reduce((a,v)=>a+v,0)-tp;
     const precision=tp+fp?tp/(tp+fp):0,recall=tp+fn?tp/(tp+fn):0;
-    perClass[String(label)]={precision,recall,
+    return [labelKey(labels,i),{precision,recall,
       f1:precision+recall?2*precision*recall/(precision+recall):0,
-      support:matrix[i].reduce((a,v)=>a+v,0)};});
+      support:matrix[i].reduce((a,v)=>a+v,0)}];});
   return {accuracy:yTrue.reduce((a,t,i)=>a+(t===yPred[i]?1:0),0)/yTrue.length,
-    confusion:{labels,matrix},perClass,
-    macroF1:labels.reduce((a,l)=>a+perClass[String(l)].f1,0)/labels.length};
+    confusion:{labels,matrix},perClass:Object.fromEntries(perClassEntries),
+    macroF1:perClassEntries.reduce((a,[,v])=>a+v.f1,0)/labels.length};
 }
 export function trainTestSplit(X,y,{testRatio=0.25,seed=1}={}){
   validateData(X,y,"trainTestSplit");

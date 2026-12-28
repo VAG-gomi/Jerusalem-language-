@@ -13,10 +13,23 @@ export function createSession({tools={},header=DEFAULT_HEADER}={}){
     header,
     headerTokens:compactTokenCount(header),
     async run(body){
-      const text=/\nREPORT \[/.test(body)?`${header}\n${body}`
+      if(typeof body!=="string")
+        throw new TypeError("session body must be a string");
+      // A REPORT head at the start of any line (including the first)
+      // is the body's own REPORT; REPORT inside a frame/string is not.
+      const text=/^[ \t]*REPORT\b/m.test(body)?`${header}\n${body}`
         :`${header}\n${body}\nREPORT [ledger, proof]`;
-      runs++; bodyTokens+=compactTokenCount(body);
-      return runtime.run(text);
+      // Token counting must not pre-empt the gate: an unparseable body
+      // still goes to the runtime and comes back REPAIR, with a rough
+      // whitespace token estimate for stats.
+      let tokens;
+      try{tokens=compactTokenCount(body);}
+      catch{tokens=body.split(/\s+/).filter(Boolean).length;}
+      // Count only runs that actually completed (DONE/FAIL/REPAIR
+      // verdicts); a throw is not a run and must not move stats.
+      const result=await runtime.run(text);
+      runs++; bodyTokens+=tokens;
+      return result;
     },
     tokenCost(){return compactTokenCount(header)+bodyTokens;},
     stats(){return {runs,headerTokens:compactTokenCount(header),

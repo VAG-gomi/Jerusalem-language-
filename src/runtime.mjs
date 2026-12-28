@@ -5,7 +5,7 @@ import fs from "node:fs";import path from "node:path";
 import {BUILTINS} from "./builtins.mjs";
 import {fileURLToPath} from "node:url";
 const STD_DIR=path.join(path.dirname(fileURLToPath(import.meta.url)),"..","std");
-import {evalExpr,evalExprSync} from "./expr.mjs";
+import {evalExpr,evalExprSync,resolveCallee} from "./expr.mjs";
 // Jerusalem deterministic reference runtime: agent lines + programming core
 // (SET/WHEN/ELSE/LOOP/FN/RETURN/PRINT) + JEPA verbs. Only registered tools
 // can run; the language itself has no hands. Hash-chained trace proof.
@@ -38,8 +38,13 @@ export function verifyTrace(trace,proof=null){
 }
 class Env{
   constructor(parent=null){this.vars=new Map();this.parent=parent;}
-  has(k){return this.vars.has(k)||(this.parent?.has(k)??false);}
-  get(k){return this.vars.has(k)?this.vars.get(k):this.parent?.get(k);}
+  // Single namespace: builtins are initial bindings, shadowed by any
+  // user FN/SET/LIST/RECORD/MODULE/param of the same name (later
+  // definition wins). Lookup never falls through to host globals.
+  has(k){return this.vars.has(k)||(this.parent?.has(k)??Object.hasOwn(BUILTINS,k));}
+  get(k){if(this.vars.has(k))return this.vars.get(k);
+    if(this.parent)return this.parent.get(k);
+    return Object.hasOwn(BUILTINS,k)?BUILTINS[k]:undefined;}
   set(k,v){this.vars.set(k,v);}
 }
 const isPlainObject=v=>v!==null&&typeof v==="object"&&!Array.isArray(v)&&
@@ -89,7 +94,7 @@ export function createRuntime({tools={},delegates={},memory={},timeoutMs=5000,
       if(c==="(")depth++;if(c===")")depth--;
       if(c===","&&depth===0){out.push(cur.trim());cur="";continue;}
       cur+=c;}
-    if(cur.trim())out.push(cur.trim());return out;};
+    out.push(cur.trim());return out;};
   async function run(text){
     const v=validate(text);
     if(v.verdict!=="PASS")return {status:"REPAIR",reason:v.reason,trace:[],proof:null,results:[],output:[]};
@@ -126,12 +131,16 @@ export function createRuntime({tools={},delegates={},memory={},timeoutMs=5000,
         return out;
       };
       L=expand(L,new Set());
+      // Imported lines pass the same gate as the main program
+      // (codegen validates the expanded text; match it here).
+      const expandedText=L.map(l=>`${l.head}${l.operator?" "+l.operator:""}${l.depth?" @"+l.depth:""}${l.frame?` [${l.frame}]`:""}`).join("\n");
+      const ev2=validate(expandedText);
+      if(ev2.verdict!=="PASS")throw new Error("gate blocked: "+ev2.reason);
     }catch(e){return {status:"FAIL",reason:e.message,trace:[],proof:null,results:[],output:[]};}
 
     const trace=[],results=[],output=[];
     let prev="GENESIS",last=null,status="DONE",reason=null,steps=0;
     const contextLines=[];let lastEnergy=null,costBudget=null,targetSpec=null;
-    const functions=new Map();
     // block matching
     const match=new Map(),elseOf=new Map(),stack=[];
     L.forEach((l,i)=>{
@@ -145,79 +154,65 @@ export function createRuntime({tools={},delegates={},memory={},timeoutMs=5000,
       return `${m[1]} [${m[2]}]`;};
     const needJepa=()=>{if(!jepa)throw new Error("JEPA verbs need a trained JEPA injected into runtime");};
     const record=(l,result)=>{
+      if(traceMode==="none")return;
       if(traceMode==="summary"&&["SET","WHEN","ELSE","LOOP","END","PRINT"].includes(l.head))return;
       const e={i:trace.length,head:l.head,frame:l.frame,result:result??null,prev};
       e.hash=sha(`${prev}|${e.i}|${e.head}|${e.frame}|${e.result??""}`);
       trace.push(e);prev=e.hash;
     };
     const globalEnv=new Env();
-    // Scoped function registry: nested definitions keep their own closure
-    // entry; a recursive outer call must not overwrite an inner FN that an
-    // earlier outer frame still needs. Lookup picks the entry whose
-    // defining env is the caller env or one of its ancestors.
-    const registerFunction=(name,entry)=>{
-      const entries=functions.get(name)||[];
-      const at=entries.findIndex(e=>e.start===entry.start&&e.closure===entry.closure);
-      if(at>=0)entries[at]=entry;else entries.push(entry);
-      functions.set(name,entries);};
-    const lookupFunction=(name,callerEnv)=>{
-      const entries=functions.get(name)||[];
-      for(let i=entries.length-1;i>=0;i--){
-        for(let e=callerEnv;e;e=e.parent)
-          if(e===entries[i].closure)return entries[i];}
-      return null;};
-    async function callFn(name,args,callerEnv=globalEnv){
-      if(name==="get"){const [arr,idx]=args;
-        if(!Array.isArray(arr))throw new Error("get needs a list");
-        if(idx<0||idx>=arr.length)throw new Error(`index ${idx} out of bounds len ${arr.length}`);
-        return arr[idx];}
-      if(name==="len"){if(!Array.isArray(args[0]))throw new Error("len needs a list");
-        return args[0].length;}
-      if(name==="sum"){if(!Array.isArray(args[0]))throw new Error("sum needs a list");
-        return args[0].reduce((a,x)=>a+Number(x),0);}
-      if(name==="getf"){const [obj,field]=args;
-        if(!obj||typeof obj!=="object"||Array.isArray(obj))
-          throw new Error("getf needs a record");
-        // B-02: own properties only; prototype/host values never leak.
-        if(!Object.prototype.hasOwnProperty.call(obj,field))
-          throw new Error(`no field ${field}`);
-        return obj[field];}
-      if(name in BUILTINS)return BUILTINS[name](...args);
-      const fn=lookupFunction(name,callerEnv);
-      if(!fn)throw new Error(`unknown function ${name}`);
-      if(args.length!==fn.params.length)
-        throw new Error(`${name} expects ${fn.params.length} args, got ${args.length}`);
-      // Lexical capture: a nested FN reads its defining environment
-      // (browser/selfhost semantics), not only globals. SET still writes
-      // the callee frame, so captured reads do not leak writes outward.
-      const env=new Env(fn.closure||globalEnv);
-      fn.params.forEach((p,i)=>env.set(p,args[i]));
-      const sig=await execRange(fn.start+1,fn.end,env);
-      return sig?.returnValue??null;
+    async function invoke(callee,args,name,callerEnv){
+      const fn=callee?.__jerusalem;
+      if(fn){
+        if(args.length!==fn.params.length)
+          throw new Error(`${name} expects ${fn.params.length} args, got ${args.length}`);
+        // Lexical capture: a nested FN reads its defining environment;
+        // SET writes the callee frame, so writes do not leak outward.
+        const env=new Env(fn.closure||globalEnv);
+        fn.params.forEach((p,i)=>env.set(p,args[i]));
+        const sig=await execRange(fn.start+1,fn.end,env,null);
+        if(sig?.halt)throw Object.assign(new Error(reason||"halt"),{__halt:true});
+        return sig?.returnValue??null;
+      }
+      if(typeof callee==="function"){
+        if(args.length!==callee.length)
+          throw new Error(`${name} expects ${callee.length} args, got ${args.length}`);
+        return callee(...args);
+      }
+      throw new Error(`not callable: ${name}`);
     }
-    const ev=async(expr,env)=>{try{return evalExprSync(expr,env);}
+    const ev=async(expr,env)=>{try{return evalExprSync(expr,env,
+        (callee,args,name)=>{
+          if(typeof callee!=="function")throw new Error(`not callable: ${name}`);
+          if(args.length!==callee.length)
+            throw new Error(`${name} expects ${callee.length} args, got ${args.length}`);
+          return callee(...args);},
+        node=>resolveCallee(node,env));}
       catch(e){if(e.message==="__needs_async__")
-        return evalExpr(expr,env,(name,args)=>callFn(name,args,env));throw e;}};
+        return evalExpr(expr,env,(callee,args,name)=>invoke(callee,args,name,env),node=>resolveCallee(node,env));throw e;}};
     // returns signal {halt} or {returnValue} or null
-    async function execRange(start,end,env){
+    async function execRange(start,end,env,moduleObj=null){
       const loopState=new Map();
       let pc=start;
       while(pc<end){
         if(++steps>maxSteps)throw new Error(`step cap ${maxSteps} exceeded (infinite loop?)`);
         const l=L[pc];
-        if(traceMode!=="summary"&&
+        if(traceMode!=="summary"&&traceMode!=="none"&&
            !["CONTEXT","TARGET","PREDICT","ENERGY","ROLLOUT","COST"].includes(l.head)){
           contextLines.push(`${l.head} [${l.frame}]`);
           if(contextLines.length>64)contextLines.splice(0,32);}
         try{
           if(l.head==="MODULE"){
+            // Executable declaration block: the module object is bound
+            // first, then the body runs (FN definitions, optionally
+            // conditional). A later MODULE of the same name replaces
+            // the whole object; duplicate FN inside: later wins.
             const mod=l.frame.trim(),end=match.get(pc);
-            for(let i=pc+1;i<end;i++)if(L[i].head==="FN"){
-              const parts=L[i].frame.trim().split(/\s+/);
-              registerFunction(`${mod}.${parts[0]}`,
-                {params:parts.slice(1),start:i,end:match.get(i),closure:env});
-            }
-            record(l,"module "+mod);pc=end+1;continue;
+            const obj={};env.set(mod,obj);
+            const sig=await execRange(pc+1,end,env,obj);
+            record(l,"module "+mod);
+            if(sig)return sig;
+            pc=end+1;continue;
           }
           if(l.head==="LIST"){
             const m=l.frame.match(/^([a-z][a-z0-9_]*)\s*=\s*(.*)$/);
@@ -227,19 +222,22 @@ export function createRuntime({tools={},delegates={},memory={},timeoutMs=5000,
             env.set(m[1],values);last=values;record(l,JSON.stringify(values));pc++;continue;
           }
           if(l.head==="PUSH"){
-            const [name,...rest]=splitTop(l.frame);
+            const [name,valueExpr]=splitTop(l.frame);
+            if(!env.has(name.trim()))throw new Error(`unknown variable ${name.trim()}`);
             const arr=env.get(name.trim());
             if(!Array.isArray(arr))throw new Error(`PUSH needs a list ${name}`);
-            arr.push(await ev(rest.join(","),env));last=arr;
+            arr.push(await ev(valueExpr,env));last=arr;
             record(l,JSON.stringify(arr));pc++;continue;
           }
           if(l.head==="SETAT"){
             const parts=splitTop(l.frame);
+            if(!env.has(parts[0].trim()))throw new Error(`unknown variable ${parts[0].trim()}`);
             const arr=env.get(parts[0].trim());
             if(!Array.isArray(arr))throw new Error("SETAT needs a list");
-            const idx=Number(await ev(parts[1],env));
-            if(idx<0||idx>=arr.length)throw new Error(`index ${idx} out of bounds len ${arr.length}`);
-            arr[idx]=await ev(parts.slice(2).join(","),env);last=arr;
+            const idx=await ev(parts[1],env);
+            if(!Number.isInteger(idx)||idx<0||idx>=arr.length)
+              throw new Error(`index ${idx} out of bounds len ${arr.length}`);
+            arr[idx]=await ev(parts[2],env);last=arr;
             record(l,JSON.stringify(arr));pc++;continue;
           }
           if(l.head==="INTERFACE"){
@@ -249,7 +247,7 @@ export function createRuntime({tools={},delegates={},memory={},timeoutMs=5000,
             const m=l.frame.match(/^([a-z][a-z0-9_]*)(?:\s*:\s*[A-Z][A-Za-z0-9_]*)?\s*=\s*(.*)$/);
             const obj={};
             for(const part of m[2].trim()?splitTop(m[2]):[]){
-              const fm=part.match(/^([a-z][a-z0-9_]*)\s*:\s*(.+)$/);
+              const fm=part.match(/^([A-Za-z_][A-Za-z0-9_]*)\s*:\s*(.+)$/);
               if(!fm)throw new Error(`RECORD field needs name: value, got ${part}`);
               Object.defineProperty(obj,fm[1],{value:await ev(fm[2],env),
                 enumerable:true,writable:true,configurable:true});
@@ -258,17 +256,23 @@ export function createRuntime({tools={},delegates={},memory={},timeoutMs=5000,
           }
           if(l.head==="SETF"){
             const parts=splitTop(l.frame);
+            if(!env.has(parts[0].trim()))throw new Error(`unknown variable ${parts[0].trim()}`);
             const obj=env.get(parts[0].trim());
             if(!obj||typeof obj!=="object"||Array.isArray(obj))
               throw new Error("SETF needs a record");
             Object.defineProperty(obj,parts[1].trim(),
-              {value:await ev(parts.slice(2).join(","),env),
+              {value:await ev(parts[2],env),
                enumerable:true,writable:true,configurable:true});
             last=obj;record(l,JSON.stringify(obj));pc++;continue;
           }
           if(l.head==="FN"){
             const parts=l.frame.trim().split(/\s+/);
-            registerFunction(parts[0],{params:parts.slice(1),start:pc,end:match.get(pc),closure:env});
+            const fnValue=function(){};
+            fnValue.__jerusalem={name:parts[0],params:parts.slice(1),
+              start:pc,end:match.get(pc),closure:env};
+            if(moduleObj)Object.defineProperty(moduleObj,parts[0],
+              {value:fnValue,enumerable:true,writable:true,configurable:true});
+            else env.set(parts[0],fnValue);
             record(l,"defined");pc=match.get(pc)+1;continue;
           }
           if(l.head==="RETURN"){
@@ -295,8 +299,10 @@ export function createRuntime({tools={},delegates={},memory={},timeoutMs=5000,
             let st=loopState.get(pc);
             if(!st){
               const m=l.frame.match(/^([a-z][a-z0-9_]*)\s+from\s+(.+)\s+to\s+(.+)$/);
-              if(m)st={kind:"for",var:m[1],cur:Number(await ev(m[2],env)),
-                end:Number(await ev(m[3],env))};
+              if(m){const cur=await ev(m[2],env),endv=await ev(m[3],env);
+                if(typeof cur!=="number"||typeof endv!=="number")
+                  throw new Error("LOOP bounds must be numbers");
+                st={kind:"for",var:m[1],cur,end:endv};}
               else st={kind:"while",expr:l.frame.replace(/^while\s+/,"")};
               loopState.set(pc,st);
               if(st.kind==="for")env.set(st.var,st.cur);
@@ -356,6 +362,7 @@ export function createRuntime({tools={},delegates={},memory={},timeoutMs=5000,
             link(m[1],m[2]);record(l,"linked");pc++;continue;
           }
           if(l.head==="VERIFY"){
+            if(l.operator==="?")throw new Error("VERIFY ? natural-language assertion cannot be mechanically verified");
             const eq=l.frame.match(/^last\s*==\s*(.*)$/);
             const has=l.frame.match(/^contains:\s*(.*)$/);
             let ok;
@@ -409,6 +416,7 @@ export function createRuntime({tools={},delegates={},memory={},timeoutMs=5000,
           if(l.head==="STOP"){record(l,"stopped");status="STOPPED";return {halt:true};}
           record(l,null);pc++;
         }catch(e){
+          if(e.__halt)return {halt:true};
           record(l,"error: "+e.message);status="FAIL";reason=e.message;
           return {halt:true};
         }

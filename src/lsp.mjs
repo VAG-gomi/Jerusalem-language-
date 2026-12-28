@@ -9,6 +9,12 @@ export function diagnostics(text){
   return lintProgram(text).map(w=>({severity:w.level==="error"?"error":"warning",
     line:w.line||null,message:w.message}));
 }
+// Completions for a head being typed: `prefix` is either the partial
+// head itself ("VE") or document text up to the cursor, in which case
+// the partial head is whatever starts the last line. A last line that
+// already carries a frame ("REPORT [ledger, proof]") is not a head
+// position, so it completes to [] — callers must not read that (or any
+// array result) as proof completions work; doctor probes a real prefix.
 export function completions(prefix=""){
   if(typeof prefix!=="string")
     throw new TypeError("completions prefix must be a string");
@@ -16,5 +22,7 @@ export function completions(prefix=""){
   "REPORT","REMEMBER","DELEGATE","STOP","CONTEXT","TARGET","PREDICT",
   "ENERGY","ROLLOUT","COST","SET","WHEN","ELSE","LOOP","END","FN",
   "RETURN","PRINT","LIST","PUSH","SETAT","MODULE","RECORD","SETF","IMPORT"];
-  return heads.filter(h=>h.startsWith(prefix.toUpperCase()));
+  const lastLine=prefix.split(/\r?\n/).at(-1).trimStart();
+  if(!/^[A-Za-z]*$/.test(lastLine))return [];
+  return heads.filter(h=>h.startsWith(lastLine.toUpperCase()));
 }

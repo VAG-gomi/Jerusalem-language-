@@ -23,12 +23,19 @@ export function lintProgram(text){
   for(const l of lines){
     if(l.frame.length>100)warnings.push({level:"warn",line:l.line,
       message:"frame over 100 chars, split the thought"});
-    const set=l.frame.match(/^([a-z][a-z0-9_]*)\s*=/);
-    if(l.head==="SET"&&set)setVars.add(set[1]);
-    for(const w of l.frame.matchAll(/[a-z][a-z0-9_]*/g))usedVars.add(w[0]);
+    // Scan for uses with string literals removed (PRINT ["x"] is not a
+    // use of x) and label/field names removed (RECORD [p = x: 2] does
+    // not read x). The SET definition itself is not a use either, but
+    // its right-hand side is: SET [x = x + 1] reads x.
+    let scan=l.frame.replace(/"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'/g," ");
+    const set=l.head==="SET"
+      ?scan.match(/^\s*([A-Za-z_]\w*)\s*(?::\s*[\w<>]+)?\s*=(?!=)/):null;
+    if(set){setVars.add(set[1]);scan=scan.slice(set[0].length);}
+    scan=scan.replace(/\b[A-Za-z_]\w*\s*:/g," ");
+    for(const w of scan.matchAll(/[A-Za-z_]\w*/g))usedVars.add(w[0]);
   }
   for(const name of setVars)
-    if([...usedVars].filter(x=>x===name).length<2)
+    if(!usedVars.has(name))
       warnings.push({level:"warn",message:`variable ${name} set but never used`});
   if(!lines.some(l=>l.head==="SHK"||l.head==="TNQ"))
     warnings.push({level:"warn",message:"no SHK/TNQ doubt line; unknowns unmarked"});

@@ -1,76 +1,64 @@
 import {validate} from "./validator.mjs";
 import {parseExpr} from "./expr.mjs";
 import fs from "node:fs";import path from "node:path";
-import {BUILTINS,BUILTIN_JS} from "./builtins.mjs";
+import {BUILTIN_JS} from "./builtins.mjs";
 import {fileURLToPath} from "node:url";
 const stdCache=new Map();
 const STD_DIR=path.join(path.dirname(fileURLToPath(import.meta.url)),"..","std");
 // Jerusalem -> native JS codegen for the programming core.
-// Reference interpreter stays truth; codegen must match it identically.
-const PROG=new Set(["SET","WHEN","ELSE","LOOP","END","FN","RETURN","PRINT","LIST","PUSH","SETAT","MODULE","RECORD","SETF"]);
+// Reference interpreter stays truth; codegen must match it identically:
+// single namespace (builtins are initial bindings in __b, shadowed by
+// user definitions in __v / FN-local slots; later definition wins),
+// exact arity, integer indices, strict operators, own-field access,
+// executable top-level MODULE, FN with no RETURN yields null.
+const PROG=new Set(["SET","WHEN","ELSE","LOOP","END","FN","RETURN","PRINT","LIST","PUSH","SETAT","MODULE","RECORD","SETF","VERIFY"]);
 const SKIP=new Set(["ASL","GOAL","HOLD","REPORT","JSD","CONTEXT","TARGET","COST","INTERFACE"]);
-// EXAM-001 F-01/F-03/F-08: codegen must match interpreter semantics:
-// unknown variables/functions and wrong arity throw, FN locals do not
-// leak, nested FN has its own frame, &&/|| yield booleans.
 let scopeStack=[],fnSeq=0;
 const curFrame=()=>scopeStack[scopeStack.length-1]||null;
-// Lexical capture: reads search enclosing FN frames (unique JS names per
-// frame, so shadowing cannot TDZ/collide); writes stay in current frame.
+// Lexical capture: reads search enclosing FN frames (unique JS names
+// per frame, so shadowing cannot TDZ/collide); writes stay in the
+// current frame. A local slot holding __UNDEF means "not set yet in
+// this frame": reads fall through to the global/builtin binding,
+// matching the interpreter's environment chain.
 function readVar(name){
   for(let i=scopeStack.length-1;i>=0;i--){const f=scopeStack[i];
     if(f.params.has(name))return `__p${f.id}_${name}`;
-    if(f.locals.has(name))return i===scopeStack.length-1
-      ?`__chk(__l${f.id}_${name},${JSON.stringify(name)})`
-      :`__chkCap(__l${f.id}_${name},${JSON.stringify(name)})`;}
+    if(f.locals.has(name))
+      return `__chkCap(__l${f.id}_${name},${JSON.stringify(name)})`;}
   return `__getv(${JSON.stringify(name)})`;
 }
 function writeVar(name){
   const f=curFrame();
   if(f&&f.params.has(name))return `__p${f.id}_${name}`;
   if(f&&f.locals.has(name))return `__l${f.id}_${name}`;
-  return `__v.${name}`;
+  return `__v[${JSON.stringify(name)}]`;
 }
 function capturedInit(name){
   for(let i=scopeStack.length-1;i>=0;i--){const f=scopeStack[i];
     if(f.params.has(name))return `__p${f.id}_${name}`;
     if(f.locals.has(name))
-      return `(__l${f.id}_${name}!==__UNDEF?__l${f.id}_${name}:(${JSON.stringify(name)} in __v?__v.${name}:__UNDEF))`;}
-  return `(${JSON.stringify(name)} in __v ? __v.${name} : __UNDEF)`;
-}
-function lookupDef(name){
-  for(let i=scopeStack.length-1;i>=0;i--)
-    if(scopeStack[i].defs.has(name))return scopeStack[i].defs.get(name);
-  return null;
+      return `(__l${f.id}_${name}!==__UNDEF?__l${f.id}_${name}:__getvOrUndef(${JSON.stringify(name)}))`;}
+  return `__getvOrUndef(${JSON.stringify(name)})`;
 }
 function exprJs(src){
   const gen=n=>{
     if("lit"in n)return JSON.stringify(n.lit);
     if(n.var)return readVar(n.var);
-    if(n.call){
-      if(n.call==="get")return `__get(${gen(n.args[0])},${gen(n.args[1])})`;
-      if(n.call==="getf")return `__getf(${gen(n.args[0])},${gen(n.args[1])})`;
-      if(n.call==="len")return `__len(${gen(n.args[0])})`;
-      if(n.call==="sum")return `__sum(${gen(n.args[0])})`;
-      if(n.call in BUILTINS)return `__b.${n.call}(${n.args.map(gen).join(",")})`;
-      const def=lookupDef(n.call);
-      if(def)return `__callFn(${def.fname},${def.arity},${JSON.stringify(n.call)},[${n.args.map(gen).join(",")}])`;
-      return `__call(${JSON.stringify(n.call)},[${n.args.map(gen).join(",")}])`;}
-    if(n.op==="neg")return `(-${gen(n.l)})`;
-    if(n.op==="not")return `(!${gen(n.l)})`;
+    if(n.field)return `__field(${gen(n.field)},${JSON.stringify(n.name)})`;
+    if(n.call)
+      return `__invoke(${gen(n.call)},${JSON.stringify(n.name)},[${n.args.map(gen).join(",")}])`;
+    if(n.op==="neg")return `__neg(${gen(n.l)})`;
+    if(n.op==="not")return `(!(${gen(n.l)}))`;
     if(n.op==="&&")return `(Boolean(${gen(n.l)}) && Boolean(${gen(n.r)}))`;
     if(n.op==="||")return `(Boolean(${gen(n.l)}) || Boolean(${gen(n.r)}))`;
-    const op=n.op==="=="?"===":n.op==="!="?"!==":n.op;
-    if(n.op==="+")return `__add(${gen(n.l)},${gen(n.r)})`;
-    if(n.op==="/"||n.op==="%")
-      return `__div(${gen(n.l)},${gen(n.r)},${JSON.stringify(n.op)})`;
-    return `(${gen(n.l)} ${op} ${gen(n.r)})`;
+    return `__bin(${JSON.stringify(n.op)},${gen(n.l)},${gen(n.r)})`;
   };
   return gen(parseExpr(src));
 }
 export function compileToJs(text,{maxSteps=10000000,importDir=null}={}){
   const expand=(src,seen)=>{
     return src.split(/\r?\n/).flatMap(line=>{
-      const m=line.trim().match(/^IMPORT \[([a-z][a-z0-9_-]*)\]$/);
+      const m=line.trim().match(/^IMPORT(?:\s+[!?>~&])?(?:\s+@[NKSJ])?\s*\[([a-z][a-z0-9_-]*)\]$/);
       if(!m)return [line];
       if(seen.has(m[1]))throw new Error(`import cycle ${m[1]}`);
       let file=importDir?path.join(importDir,`${m[1]}.jerusalem`):null;
@@ -100,112 +88,144 @@ export function compileToJs(text,{maxSteps=10000000,importDir=null}={}){
   scopeStack=[];fnSeq=0;
   const v=validate(text);
   if(v.verdict!=="PASS")throw new Error("gate blocked: "+v.reason);
-  const out=[BUILTIN_JS,"const __out=[];const __v={};let __steps=0;",
+  const out=[BUILTIN_JS,
+    "const __out=[];const __v=Object.create(null);let __steps=0;let __last=null;",
     `const __cap=()=>{if((++__steps&1023)===0&&__steps>${maxSteps})throw new Error("step cap exceeded");};`,
-    'const __add=(a,b)=>(typeof a==="string"||typeof b==="string")?String(a)+String(b):a+b;',
-    'const __div=(a,b,op)=>{if(b===0)throw new Error(op==="/"?"division by zero":"modulo by zero");return op==="/"?a/b:a%b;};',
-    'const __get=(a,i)=>{if(!Array.isArray(a))throw new Error("get needs a list");if(i<0||i>=a.length)throw new Error(`index ${i} out of bounds len ${a.length}`);return a[i];};',
-    'const __len=a=>{if(!Array.isArray(a))throw new Error("len needs a list");return a.length;};',
-    'const __sum=a=>{if(!Array.isArray(a))throw new Error("sum needs a list");return a.reduce((x,y)=>x+Number(y),0);};',
-    'const __setat=(a,i,v)=>{if(!Array.isArray(a))throw new Error("SETAT needs a list");if(i<0||i>=a.length)throw new Error(`index ${i} out of bounds len ${a.length}`);a[i]=v;};',
-    'const __getf=(o,f)=>{if(!o||typeof o!=="object"||Array.isArray(o))throw new Error("getf needs a record");if(!Object.prototype.hasOwnProperty.call(o,f))throw new Error(`no field ${f}`);return o[f];};',
+    'const __tn=v=>v===null?"null":Array.isArray(v)?"list":typeof v;',
+    'const __bin=(op,a,b)=>{switch(op){'+
+    'case "+":if(typeof a==="number"&&typeof b==="number")return a+b;'+
+    'if((typeof a==="string"||typeof b==="string")&&["string","number","boolean"].includes(typeof a)&&["string","number","boolean"].includes(typeof b))return String(a)+String(b);'+
+    'throw new Error("+ needs numbers or string concatenation, got "+__tn(a)+" + "+__tn(b));'+
+    'case "-":case "*":case "/":case "%":'+
+    'if(typeof a!=="number"||typeof b!=="number")throw new Error(op+" needs numbers, got "+__tn(a)+" "+op+" "+__tn(b));'+
+    'if((op==="/"||op==="%")&&b===0)throw new Error(op==="/"?"division by zero":"modulo by zero");'+
+    'return op==="-"?a-b:op==="*"?a*b:op==="/"?a/b:a%b;'+
+    'case "==":return a===b;case "!=":return a!==b;'+
+    'default:if(!((typeof a==="number"&&typeof b==="number")||(typeof a==="string"&&typeof b==="string")))'+
+    'throw new Error(op+" needs two numbers or two strings, got "+__tn(a)+" "+op+" "+__tn(b));'+
+    'return op==="<"?a<b:op===">"?a>b:op==="<="?a<=b:a>=b;}};',
+    'const __neg=a=>{if(typeof a!=="number")throw new Error("unary - needs a number, got "+__tn(a));return -a;};',
+    'const __field=(o,f)=>{if(!o||typeof o!=="object"||Array.isArray(o))throw new Error("field access ."+f+" needs a record");'+
+    'if(!Object.prototype.hasOwnProperty.call(o,f))throw new Error("no field "+f);return o[f];};',
+    'const __push=(a,v)=>{if(!Array.isArray(a))throw new Error("PUSH needs a list");a.push(v);return a;};',
+    'const __setat=(a,i,v)=>{if(!Array.isArray(a))throw new Error("SETAT needs a list");'+
+    'if(!Number.isInteger(i)||i<0||i>=a.length)throw new Error("index "+i+" out of bounds len "+a.length);a[i]=v;return a;};',
+    'const __record=(...kv)=>{const o={};for(let i=0;i<kv.length;i+=2)'+
+    'Object.defineProperty(o,kv[i],{value:kv[i+1],enumerable:true,writable:true,configurable:true});return o;};',
+    'const __setf=(o,f,v)=>{if(!o||typeof o!=="object"||Array.isArray(o))throw new Error("SETF needs a record");'+
+    'Object.defineProperty(o,f,{value:v,enumerable:true,writable:true,configurable:true});return o;};',
+    'const __loopNum=v=>{if(typeof v!=="number")throw new Error("LOOP bounds must be numbers");return v;};',
     'const __UNDEF=Symbol("undef");',
-    'const __getv=n=>{if(!(n in __v))throw new Error(`unknown variable ${n}`);return __v[n];};',
-    'const __chk=(v,n)=>{if(v===__UNDEF)throw new Error(`unknown variable ${n}`);return v;};',
+    'const __getv=n=>{if(Object.prototype.hasOwnProperty.call(__v,n))return __v[n];'+
+    'if(Object.prototype.hasOwnProperty.call(__b,n))return __b[n];'+
+    'throw new Error("unknown variable "+n);};',
+    'const __getvOrUndef=n=>Object.prototype.hasOwnProperty.call(__v,n)?__v[n]:'+
+    'Object.prototype.hasOwnProperty.call(__b,n)?__b[n]:__UNDEF;',
     'const __chkCap=(v,n)=>v!==__UNDEF?v:__getv(n);',
-    'const __fns={};',
-    'const __callFn=(fn,arity,name,args)=>{if(args.length!==arity)throw new Error(`${name} expects ${arity} args, got ${args.length}`);return fn(...args);};',
-    'const __call=(name,args)=>{const e=__fns[name];if(!e)throw new Error(`unknown function ${name}`);'+
-    'return __callFn(e.fn,e.arity,name,args);};'];
-  let depth=0;const blocks=[];let moduleName=null;let loopSeq=0;
+    'const __invoke=(fn,name,args)=>{if(typeof fn!=="function")throw new Error("not callable: "+name);'+
+    'if(args.length!==fn.length)throw new Error(name+" expects "+fn.length+" args, got "+args.length);'+
+    'return fn(...args);};'];
+  let depth=0;const blocks=[];let loopSeq=0;
   const splitTop=s=>{const out=[];let d=0,cur="",q=null;
     for(const c of s){if(q){cur+=c;if(c===q)q=null;continue;}
       if(c==='"'||c==="'"){q=c;cur+=c;continue;}
       if(c==="(")d++;if(c===")")d--;
       if(c===","&&d===0){out.push(cur.trim());cur="";continue;}cur+=c;}
-    if(cur.trim())out.push(cur.trim());return out;};
+    out.push(cur.trim());return out;};
   const emit=s=>out.push("  ".repeat(depth)+s);
+  const currentModule=()=>{
+    for(let i=blocks.length-1;i>=0;i--){
+      if(blocks[i].fn)return null;
+      if(blocks[i].module)return blocks[i].module;
+    }
+    return null;
+  };
   for(let li=0;li<v.ast.lines.length;li++){const l=v.ast.lines[li];
     if(SKIP.has(l.head))continue;
-    if(l.head==="VERIFY"&&!/^last\s*==/.test(l.frame)&&!/^contains:/.test(l.frame)){
-      emit(`if (!(${exprJs(l.frame)})) throw new Error("VERIFY failed");`);continue;}
     if(!PROG.has(l.head))
       throw new Error(`codegen does not cover ${l.head}; use interpreter`);
     switch(l.head){
-      case "SET":{const m=l.frame.match(/^([a-z][a-z0-9_]*)\s*=\s*(.+)$/);
-        emit(`${writeVar(m[1])} = ${exprJs(m[2])};`);break;}
-      case "PRINT":emit(`__out.push(${exprJs(l.frame)});`);break;
-      case "WHEN":emit(`if (${exprJs(l.frame)}) {`);depth++;blocks.push("WHEN");break;
+      case "SET":{const m=l.frame.match(/^([a-z][a-z0-9_]*)\s*=\s*(.+)$/s);
+        emit(`__last = (${writeVar(m[1])} = ${exprJs(m[2])});`);break;}
+      case "PRINT":emit(`__last = ${exprJs(l.frame)}; __out.push(__last);`);break;
+      case "VERIFY":{
+        if(l.operator==="?"){emit(`throw new Error("VERIFY ? natural-language assertion cannot be mechanically verified");`);break;}
+        const eq=l.frame.match(/^last\s*==\s*(.*)$/s);
+        const has=l.frame.match(/^contains:\s*(.*)$/s);
+        if(eq)emit(`if (String(__last) !== ${JSON.stringify(eq[1].trim())}) throw new Error("VERIFY failed");`);
+        else if(has)emit(`if (!String(__last).includes(${JSON.stringify(has[1].trim())})) throw new Error("VERIFY failed");`);
+        else emit(`if (!(${exprJs(l.frame)})) throw new Error("VERIFY failed");`);
+        break;}
+      case "WHEN":emit(`if (${exprJs(l.frame)}) {`);depth++;blocks.push({kind:"WHEN"});break;
       case "ELSE":depth--;emit("} else {");depth++;break;
       case "LOOP":{
-        const m=l.frame.match(/^([a-z][a-z0-9_]*)\s+from\s+(.+)\s+to\s+(.+)$/);
-        if(m){// EXAM-001 F-02: interpreter fixes bound/counter at entry;
-          // body mutation of bound or loop var does not move the counter.
+        const m=l.frame.match(/^([a-z][a-z0-9_]*)\s+from\s+(.+)\s+to\s+(.+)$/s);
+        if(m){// Bound/counter fixed at entry; body mutation of the
+          // bound or loop var does not move the counter.
           const id=loopSeq++,cur=`__cur${id}`,endVar=`__end${id}`,lv=writeVar(m[1]);
-          emit(`{ let ${cur} = Number(${exprJs(m[2])}), ${endVar} = Number(${exprJs(m[3])}); ${lv} = ${cur};`);
+          emit(`{ let ${cur} = __loopNum(${exprJs(m[2])}), ${endVar} = __loopNum(${exprJs(m[3])}); ${lv} = ${cur};`);
           emit(`while (${cur} <= ${endVar}) { __cap(); ${lv} = ${cur};`);
           depth++;blocks.push({loopFor:{cur,lv}});break;}
-        else emit(`while (${exprJs(l.frame.replace(/^while\s+/,""))}) { __cap();`);
-        depth++;blocks.push("LOOP");break;}
-      case "MODULE":moduleName=l.frame.trim();blocks.push("MODULE");break;
-      case "LIST":{const m=l.frame.match(/^([a-z][a-z0-9_]*)\s*=\s*(.*)$/);
+        emit(`while (${exprJs(l.frame.replace(/^while\s+/,""))}) { __cap();`);
+        depth++;blocks.push({kind:"LOOP"});break;}
+      case "MODULE":{
+        const name=l.frame.trim();
+        emit(`__v[${JSON.stringify(name)}] = {};`);
+        blocks.push({module:name});break;}
+      case "LIST":{const m=l.frame.match(/^([a-z][a-z0-9_]*)\s*=\s*(.*)$/s);
         const items=m[2].trim()?splitTop(m[2]).map(exprJs):[];
-        emit(`${writeVar(m[1])} = [${items.join(",")}];`);break;}
+        emit(`__last = (${writeVar(m[1])} = [${items.join(",")}]);`);break;}
       case "PUSH":{const parts=splitTop(l.frame);
-        emit(`${readVar(parts[0].trim())}.push(${exprJs(parts.slice(1).join(","))});`);break;}
+        emit(`__last = __push(${readVar(parts[0].trim())}, ${exprJs(parts[1])});`);break;}
       case "SETAT":{const parts=splitTop(l.frame);
-        emit(`__setat(${readVar(parts[0].trim())},${exprJs(parts[1])},${exprJs(parts.slice(2).join(","))});`);break;}
-      case "RECORD":{const m=l.frame.match(/^([a-z][a-z0-9_]*)(?:\s*:\s*[A-Z][A-Za-z0-9_]*)?\s*=\s*(.*)$/);
-        const fields=m[2].trim()?splitTop(m[2]).map(part=>{
-          const fm=part.match(/^([a-z][a-z0-9_]*)\s*:\s*(.+)$/);
-          return `${fm[1]}:${exprJs(fm[2])}`;}):[];
-        emit(`${writeVar(m[1])} = {${fields.join(",")}};`);break;}
+        emit(`__last = __setat(${readVar(parts[0].trim())}, ${exprJs(parts[1])}, ${exprJs(parts[2])});`);break;}
+      case "RECORD":{const m=l.frame.match(/^([a-z][a-z0-9_]*)(?:\s*:\s*[A-Z][A-Za-z0-9_]*)?\s*=\s*(.*)$/s);
+        const fields=m[2].trim()?splitTop(m[2]).flatMap(part=>{
+          const fm=part.match(/^([A-Za-z_][A-Za-z0-9_]*)\s*:\s*(.+)$/s);
+          return [JSON.stringify(fm[1]),exprJs(fm[2])];}):[];
+        emit(`__last = (${writeVar(m[1])} = __record(${fields.join(",")}));`);break;}
       case "SETF":{const parts=splitTop(l.frame);
-        emit(`${readVar(parts[0].trim())}.${parts[1].trim()} = ${exprJs(parts.slice(2).join(","))};`);break;}
+        emit(`__last = __setf(${readVar(parts[0].trim())}, ${JSON.stringify(parts[1].trim())}, ${exprJs(parts[2])});`);break;}
       case "FN":{const parts=l.frame.trim().split(/\s+/);
-        const inModule=moduleName&&scopeStack.length===0;
         const id=fnSeq++;
-        const fname=inModule?`${moduleName}_${parts[0]}`
-          :scopeStack.length?`__fn${id}_${parts[0]}`:parts[0];
-        const display=inModule?`${moduleName}.${parts[0]}`:parts[0];
         const params=new Set(parts.slice(1)),locals=new Set();
-        // Pre-scan this FN's own locals (not nested FN/MODULE bodies):
-        // SET/LIST/RECORD targets and LOOP variables are FN-local in the
-        // interpreter and must not leak into __v (EXAM-001 F-03).
+        // Pre-scan this FN's own locals (not nested FN bodies):
+        // SET/LIST/RECORD targets, LOOP variables and nested FN
+        // names are FN-local and must not leak into __v.
         const scanStack=[];
         for(let j=li+1;j<v.ast.lines.length;j++){const s=v.ast.lines[j];
           if(scanStack.length===0&&s.head==="END")break;
           if(["WHEN","LOOP","FN","MODULE"].includes(s.head)){
-            if(s.head==="LOOP"&&!scanStack.some(x=>x==="FN"||x==="MODULE")){
-              const lm0=s.frame.match(/^([a-z][a-z0-9_]*)\s+from\s+/);
-              if(lm0&&!params.has(lm0[1]))locals.add(lm0[1]);}
+            if(!scanStack.some(x=>x==="FN"||x==="MODULE")){
+              if(s.head==="LOOP"){
+                const lm0=s.frame.match(/^([a-z][a-z0-9_]*)\s+from\s+/);
+                if(lm0&&!params.has(lm0[1]))locals.add(lm0[1]);}
+              if(s.head==="FN"){
+                const fn0=s.frame.trim().split(/\s+/)[0];
+                if(!params.has(fn0))locals.add(fn0);}
+            }
             scanStack.push(s.head);continue;}
           if(s.head==="END"){scanStack.pop();continue;}
           if(scanStack.some(x=>x==="FN"||x==="MODULE"))continue;
           const tm=s.frame.match(/^([a-z][a-z0-9_]*)\s*=/);
           if(["SET","LIST","RECORD"].includes(s.head)&&tm&&!params.has(tm[1]))
             locals.add(tm[1]);
-          const lm=s.head==="LOOP"&&s.frame.match(/^([a-z][a-z0-9_]*)\s+from\s+/);
-          if(lm&&!params.has(lm[1]))locals.add(lm[1]);
         }
-        // Register lexically before entering: calls in the defining frame
-        // (and deeper frames) resolve to this closure, not the global
-        // registry a recursive outer call would overwrite.
-        if(scopeStack.length)
-          curFrame().defs.set(parts[0],{fname,arity:parts.length-1});
-        emit(`function ${fname}(${parts.slice(1).map(p=>`__p${id}_${p}`).join(",")}) {`);
+        const mod=currentModule();
+        const target=mod
+          ?`__setf(__v[${JSON.stringify(mod)}], ${JSON.stringify(parts[0])}, `
+          :`${writeVar(parts[0])} = `;
+        emit(`${target}function(${parts.slice(1).map(p=>`__p${id}_${p}`).join(",")}) {`);
         for(const name of locals)
           emit(`let __l${id}_${name} = ${capturedInit(name)};`);
-        const frame={id,params,locals,defs:new Map()};
-        frame.defs.set(parts[0],{fname,arity:parts.length-1});
-        scopeStack.push(frame);
-        blocks.push({fn:{fname,display,arity:parts.length-1}});break;}
+        scopeStack.push({id,params,locals});
+        blocks.push({fn:{mod}});depth++;break;}
       case "RETURN":emit(`return ${exprJs(l.frame)};`);break;
       case "END":{const kind=blocks.pop();
-        if(kind==="MODULE"){moduleName=null;break;}
-        if(kind&&kind.fn){scopeStack.pop();emit("}");
-          emit(`__fns[${JSON.stringify(kind.fn.display)}] = {fn:${kind.fn.fname},arity:${kind.fn.arity}};`);}
-        else if(kind&&kind.loopFor){depth--;
+        if(kind.module)break;
+        if(kind.fn){scopeStack.pop();depth--;
+          emit(kind.fn.mod?"return null; });":"return null; };");}
+        else if(kind.loopFor){depth--;
           emit(`${kind.loopFor.cur}++; ${kind.loopFor.lv} = ${kind.loopFor.cur}; } }`);}
         else {depth--;emit("}");}break;}
     }
