@@ -1,5 +1,6 @@
 import {spawn} from "node:child_process";
 import {createInterface} from "node:readline";
+import {classifyTool} from "./runtime.mjs";
 // Minimal MCP stdio client: JSON-RPC 2.0, newline-delimited.
 // Bridge law: only allowlisted MCP tools become runtime tools.
 export async function connectMcpServer(command,args=[],{timeoutMs=10000}={}){
@@ -55,7 +56,7 @@ export async function mcpToolsAsRuntime(client,{allow=null,capabilities={}}={}){
       const num=Number(text);
       return text.trim()!==""&&Number.isFinite(num)?num:text;
     };
-    if(Array.isArray(capabilities[t.name]))fn.capabilities=[...capabilities[t.name]];
+    if(t.name in capabilities)classifyTool(fn,capabilities[t.name]);
     out[t.name]=fn;
   }
   return out;

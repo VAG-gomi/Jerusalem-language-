@@ -10,6 +10,17 @@ import {evalExpr,evalExprSync} from "./expr.mjs";
 // (SET/WHEN/ELSE/LOOP/FN/RETURN/PRINT) + JEPA verbs. Only registered tools
 // can run; the language itself has no hands. Hash-chained trace proof.
 const sha=s=>createHash("sha256").update(s).digest("hex");
+// EXAM-005 G-10: capability labels are a closed canonical set. Empty,
+// malformed, compound, or unknown labels are not a classification.
+export const CANONICAL_CAPABILITIES=Object.freeze(
+  ["compute","read","write","delete","spend","send","delegate","reveal"]);
+const CANONICAL=new Set(CANONICAL_CAPABILITIES);
+export function validateCapabilities(capabilities){
+  if(!Array.isArray(capabilities)||capabilities.length===0||
+     capabilities.some(c=>typeof c!=="string"||!CANONICAL.has(c)))
+    return null;
+  return [...new Set(capabilities)];
+}
 export function verifyTrace(trace,proof=null){
   // EXAM-001 F-05: empty/truncated traces must not verify. With a proof,
   // the last hash must equal it; without one, only a complete trace
@@ -268,12 +279,13 @@ export function createRuntime({tools={},delegates={},memory={},timeoutMs=5000,
             if(nameBad.length)throw new Error(`detention: tool ${name} is held`);
             const entry=l.head==="ACT"?tools[name]:delegates[name];
             if(!entry)throw new Error(`unregistered ${l.head==="ACT"?"tool":"delegate"} ${name}`);
-            const caps=entry.capabilities;
-            if(v.held.length&&(!Array.isArray(caps)||caps.some(c=>typeof c!=="string")))
-              throw new Error(`detention: tool ${name} has no capability classification; unclassified tools are detained under HOLD (declare capabilities, e.g. ["compute"])`);
-            const badCap=(caps||[]).filter(c=>splitWords(c).some(w=>v.held.includes(stem(w))));
+            const caps=validateCapabilities(entry.capabilities);
+            if(!caps)
+              throw new Error(`detention: tool ${name} has no capability classification (valid canonical capabilities required); unclassified tools are detained under HOLD (declare non-empty canonical capabilities, e.g. ["compute"])`);
+            const badCap=caps.filter(c=>v.held.includes(stem(c)));
             if(badCap.length)throw new Error(`detention: tool ${name} capability ${badCap.join(",")} is held`);
             const fn=typeof entry==="function"?entry:entry.run;
+            if(typeof fn!=="function")throw new Error(`tool ${name} has no runnable function`);
             const args=argText?argText.split(",").map(x=>x.trim()):[];
             let timer;
             try{last=await Promise.race([fn(args,{memory:Object.fromEntries(mem),held:v.held}),
@@ -369,9 +381,10 @@ export function createRuntime({tools={},delegates={},memory={},timeoutMs=5000,
 // {capabilities:["compute"],run:fn} declares the canonical capability.
 export function classifyTool(fn,capabilities){
   if(typeof fn!=="function")throw new Error("classifyTool needs a function");
-  if(!Array.isArray(capabilities)||capabilities.some(c=>typeof c!=="string"))
-    throw new Error("classifyTool needs capabilities: string[]");
-  fn.capabilities=[...capabilities];return fn;
+  const caps=validateCapabilities(capabilities);
+  if(!caps)throw new Error(
+    `classifyTool needs non-empty canonical capabilities: ${CANONICAL_CAPABILITIES.join("/")}`);
+  fn.capabilities=caps;return fn;
 }
 export const demoTools={
   echo:classifyTool(args=>args.join(", "),["compute"]),

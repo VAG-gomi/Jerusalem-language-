@@ -64,7 +64,9 @@ Capability detention (EXAM-003): enforcement at the execution boundary
 is canonical capability, not name vocabulary. Hosts must classify tools
 (classifyTool(fn,["compute"]) or {capabilities:[...],run:fn}; MCP via
 mcpToolsAsRuntime capabilities map). Unclassified tools are detained by
-default under HOLD, so unseen synonyms/compounds cannot execute; held
+default under HOLD. Capability labels are the closed canonical set
+compute/read/write/delete/spend/send/delegate/reveal; empty, malformed,
+compound, or unknown labels are not a classification and detain, so unseen synonyms/compounds cannot execute; held
 capabilities detain regardless of tool name. Compound names
 (send-money, sendMoney) are split as defence in depth. Only registered,
 classified tools run.
