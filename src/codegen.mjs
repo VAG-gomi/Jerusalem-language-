@@ -8,10 +8,11 @@ const STD_DIR=path.join(path.dirname(fileURLToPath(import.meta.url)),"..","std")
 // Reference interpreter stays truth; codegen must match it identically.
 const PROG=new Set(["SET","WHEN","ELSE","LOOP","END","FN","RETURN","PRINT","LIST","PUSH","SETAT","MODULE","RECORD","SETF"]);
 const SKIP=new Set(["ASL","GOAL","HOLD","REPORT","JSD","CONTEXT","TARGET","COST"]);
+let paramScope=new Set();
 function exprJs(src){
   const gen=n=>{
     if("lit"in n)return JSON.stringify(n.lit);
-    if(n.var)return `__v.${n.var}`;
+    if(n.var)return paramScope.has(n.var)?`__p_${n.var}`:`__v.${n.var}`;
     if(n.call){
       if(n.call==="get")return `__get(${gen(n.args[0])},${gen(n.args[1])})`;
       if(n.call==="getf")return `__getf(${gen(n.args[0])},${gen(n.args[1])})`;
@@ -84,7 +85,7 @@ export function compileToJs(text,{maxSteps=10000000,importDir=null}={}){
       throw new Error(`codegen does not cover ${l.head}; use interpreter`);
     switch(l.head){
       case "SET":{const m=l.frame.match(/^([a-z][a-z0-9_]*)\s*=\s*(.+)$/);
-        emit(`__v.${m[1]} = ${exprJs(m[2])};`);break;}
+        emit(`${paramScope.has(m[1])?"__p_"+m[1]:"__v."+m[1]} = ${exprJs(m[2])};`);break;}
       case "PRINT":emit(`__out.push(${exprJs(l.frame)});`);break;
       case "WHEN":emit(`if (${exprJs(l.frame)}) {`);depth++;blocks.push("WHEN");break;
       case "ELSE":depth--;emit("} else {");depth++;break;
@@ -111,16 +112,12 @@ export function compileToJs(text,{maxSteps=10000000,importDir=null}={}){
       case "FN":{const parts=l.frame.trim().split(/\s+/);
         const fname=moduleName?`${moduleName}_${parts[0]}`:parts[0];
         emit(`function ${fname}(${parts.slice(1).map(p=>`__p_${p}`).join(",")}) {`);
-        depth++;
-        emit("const __save={...__v};");
-        for(const p of parts.slice(1))emit(`__v.${p}=__p_${p};`);
-        emit("try {");depth++;blocks.push("FN");break;}
+        paramScope=new Set(parts.slice(1));blocks.push("FN");break;}
       case "RETURN":emit(`return ${exprJs(l.frame)};`);break;
       case "END":{const kind=blocks.pop();
         if(kind==="MODULE"){moduleName=null;break;}
-        depth--;
-        if(kind==="FN"){emit("} finally { for(const k of Object.keys(__v)) if(!(k in __save)) delete __v[k]; Object.assign(__v,__save); }");depth--;emit("}");}
-        else emit("}");break;}
+        if(kind==="FN"){paramScope=new Set();emit("}");}
+        else {depth--;emit("}");}break;}
     }
   }
   out.push("return {output:__out,vars:__v,steps:__steps};");
