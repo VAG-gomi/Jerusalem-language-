@@ -6,7 +6,7 @@
     "test": "node --test"
   },
   "type": "module",
-  "version": "0.33.0",
+  "version": "0.34.0",
   "license": "MIT",
   "main": "src/index.mjs",
   "exports": {
@@ -16,6 +16,7 @@
     "jerusalem": "src/cli.mjs"
   },
   "files": [
+    "test",
     "src",
     "std",
     "examples",
@@ -33,7 +34,10 @@
     "train-jepa-traces.mjs",
     "jepa-weights.json",
     "install.sh",
-    "LICENSE"
+    "LICENSE",
+    "bench-strict.mjs",
+    "gate-hold-10000.mjs",
+    "gate4-hold-1m.mjs"
   ],
   "repository": {
     "type": "git",
