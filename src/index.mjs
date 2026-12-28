@@ -25,4 +25,4 @@ export {createFacts} from "./facts.mjs";
 export {doctor} from "./doctor.mjs";
 export {createInvestigator,investigate,INVARIANTS,UNKNOWN_TAXONOMY,shrink} from "./investigator.mjs";
 export {checkTypes} from "./types.mjs";
-export {createHttpHost,createFileDb,renderUi,trainLinear,runInWorker} from "./host.mjs";
+export {createHttpHost,createFileDb,renderUi,trainLinear,trainLogistic,trainClassifier,signAuthToken,verifyAuthToken,runInWorker} from "./host.mjs";

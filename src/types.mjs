@@ -4,10 +4,14 @@ import {parse} from "./parser.mjs";
 // generics/classes-lite annotations checked statically:
 //   SET [x: number = 1]  LIST [xs: number = 1, 2]  PUSH [xs, "s"] (error)
 //   RECORD [p = age: 30]  SETF [p, age, "old"] (error, fixed shape)
-// Not full inference/interfaces/inheritance — unknown stays unknown.
-const lit=s=>/^-?\d+(\.\d+)?$/.test(s)?"number":/^".*"$/.test(s)?"string":/^(true|false)$/.test(s)?"bool":null;
+//   INTERFACE [Shape = area: number, name: string]
+//   INTERFACE [Named extends Shape = label: string]  (extends merges fields)
+//   RECORD [p: Shape = area: 30, name: "x"]  (conformance checked)
+// Checker-level only: no runtime classes/methods/full inference —
+// unknown stays unknown.
+const lit=s=>/^-?\d+(\.\d+)?$/.test(s)?"number":/^".*"$/.test(s)||/^'.*'$/.test(s)?"string":/^(true|false)$/.test(s)?"bool":null;
 export function checkTypes(text){
-  const errors=[],types={},elem={},shapes={};
+  const errors=[],types={},elem={},shapes={},interfaces={};
   let lines; try{lines=parse(text).lines;}catch(e){return {ok:false,types,errors:[e.message]};}
   const typeOf=expr=>{
     expr=expr.trim(); const l=lit(expr); if(l)return l;
@@ -37,10 +41,28 @@ export function checkTypes(text){
     if(l.head==="PUSH"){const m=l.frame.match(/^(\w+)\s*,\s*(.+)$/);
       if(m&&elem[m[1]]){const t=typeOf(m[2]);
         if(t!=="unknown"&&t!==elem[m[1]])errors.push(`push ${t} into list<${elem[m[1]]}> ${m[1]}`);}}
-    if(l.head==="RECORD"){const m=l.frame.match(/^(\w+)\s*=\s*(.+)$/);
+    if(l.head==="INTERFACE"){const m=l.frame.match(/^(\w+)(?:\s+extends\s+(\w+))?\s*=\s*(.+)$/);
+      if(!m)errors.push(`bad INTERFACE declaration: ${l.frame}`);
+      else{interfaces[m[1]]={};
+        if(m[2]){if(!interfaces[m[2]])errors.push(`${m[1]} extends unknown interface ${m[2]}`);
+          else Object.assign(interfaces[m[1]],interfaces[m[2]]);}
+        for(const f of m[3].split(",")){const fm=f.match(/^\s*(\w+)\s*:\s*(\w+)\s*$/);
+          if(fm)interfaces[m[1]][fm[1]]=fm[2];
+          else errors.push(`bad interface field: ${f.trim()}`);}}}
+    if(l.head==="RECORD"){const m=l.frame.match(/^(\w+)(?:\s*:\s*(\w+))?\s*=\s*(.+)$/);
       if(m){types[m[1]]="record";shapes[m[1]]={};
-        for(const f of m[2].split(",")){const fm=f.match(/^\s*(\w+)\s*:\s*(.+)$/);
-          if(fm)shapes[m[1]][fm[1]]=typeOf(fm[2]);}}}
+        for(const f of m[3].split(",")){const fm=f.match(/^\s*(\w+)\s*:\s*(.+)$/);
+          if(fm)shapes[m[1]][fm[1]]=typeOf(fm[2]);}
+        if(m[2]){const want=interfaces[m[2]];
+          if(!want)errors.push(`${m[1]} annotated unknown interface ${m[2]}`);
+          else{
+            for(const [field,t] of Object.entries(want)){
+              if(!(field in shapes[m[1]]))errors.push(`${m[1]} missing ${m[2]}.${field}`);
+              else if(shapes[m[1]][field]!=="unknown"&&shapes[m[1]][field]!==t)
+                errors.push(`${m[1]}.${field} is ${shapes[m[1]][field]}, interface ${m[2]} wants ${t}`);}
+            for(const field of Object.keys(shapes[m[1]]))
+              if(!(field in want))errors.push(`${m[1]}.${field} not in interface ${m[2]}`);
+            shapes[m[1]]={...want};}}}}
     if(l.head==="SETF"){const m=l.frame.match(/^(\w+)\s*,\s*(\w+)\s*,\s*(.+)$/);
       if(m&&shapes[m[1]]){const want=shapes[m[1]][m[2]];
         if(!want)errors.push(`${m[1]} has no field ${m[2]} (fixed shape)`);
@@ -48,5 +70,5 @@ export function checkTypes(text){
           errors.push(`${m[1]}.${m[2]} is ${want}, assigned ${t}`);}}}
     if(l.head==="VERIFY")typeOf(l.frame);
   }
-  return {ok:errors.length===0,types,elem,shapes,errors};
+  return {ok:errors.length===0,types,elem,shapes,interfaces,errors};
 }

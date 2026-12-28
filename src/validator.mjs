@@ -118,8 +118,11 @@ export function validate(text){
       if(!/^[a-z][a-z0-9_]*\s*,\s*.+$/.test(l.frame))return fail("PUSH needs [name, value]");
     }else if(l.head==="SETAT"){
       if(!/^[a-z][a-z0-9_]*\s*,\s*.+,\s*.+$/.test(l.frame))return fail("SETAT needs [name, index, value]");
+    }else if(l.head==="INTERFACE"){
+      if(!/^[A-Z][A-Za-z0-9_]*(\s+extends\s+[A-Z][A-Za-z0-9_]*)?\s*=\s*[a-z][a-z0-9_]*\s*:\s*\w+(\s*,\s*[a-z][a-z0-9_]*\s*:\s*\w+)*$/.test(l.frame))
+        return fail("INTERFACE needs [Name = field: type, ...]");
     }else if(l.head==="RECORD"){
-      if(!/^[a-z][a-z0-9_]*\s*=/.test(l.frame))return fail("RECORD needs [name = field: value, ...]");
+      if(!/^[a-z][a-z0-9_]*(\s*:\s*[A-Z][A-Za-z0-9_]*)?\s*=/.test(l.frame))return fail("RECORD needs [name = field: value, ...]");
     }else if(l.head==="SETF"){
       if(!/^[a-z][a-z0-9_]*\s*,\s*[a-z][a-z0-9_]*\s*,\s*.+$/.test(l.frame))return fail("SETF needs [name, field, value]");
     }else if(l.head==="IMPORT"){

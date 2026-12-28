@@ -1,21 +1,49 @@
 import http from "node:http";
 import fs from "node:fs";
 import path from "node:path";
+import crypto from "node:crypto";
 import {Worker} from "node:worker_threads";
 import {createRuntime} from "./runtime.mjs";
 
-// Real host layer (Node). Bounds: single-process, no TLS/auth/ORM/framework;
+// Real host layer (Node). Bounds: single-process, no TLS/ORM/framework;
+// auth is shared-secret bearer token only (no users/refresh/revocation).
 // Jerusalem programs still run under HOLD/proof via createRuntime.
-export function createHttpHost({routes={},tools={}}={}){
+const b64u=s=>Buffer.from(s).toString("base64url");
+export function signAuthToken(subject,secret,{ttlSeconds=3600,now=Date.now()}={}){
+  if(!subject||!secret)throw new Error("signAuthToken needs subject and secret");
+  const payload=b64u(JSON.stringify({sub:String(subject),exp:Math.floor(now/1000)+ttlSeconds}));
+  const sig=crypto.createHmac("sha256",secret).update(payload).digest("base64url");
+  return `${payload}.${sig}`;
+}
+export function verifyAuthToken(token,secret,{now=Date.now()}={}){
+  try{
+    const [payload,sig]=String(token).split(".");if(!payload||!sig||!secret)return null;
+    const want=crypto.createHmac("sha256",secret).update(payload).digest();
+    const got=Buffer.from(sig,"base64url");
+    if(got.length!==want.length||!crypto.timingSafeEqual(got,want))return null;
+    const claims=JSON.parse(Buffer.from(payload,"base64url").toString("utf8"));
+    if(!claims.sub||claims.exp<=Math.floor(now/1000))return null;
+    return claims;
+  }catch{return null;}
+}
+export function createHttpHost({routes={},tools={},authSecret=null,authToken=null}={}){
   const server=http.createServer(async(req,res)=>{
     const url=new URL(req.url,"http://localhost");
     const route=routes[url.pathname];
     const send=(code,obj)=>{res.writeHead(code,{"content-type":"application/json"});res.end(JSON.stringify(obj));};
+    let auth=null;
+    if(authSecret||authToken){
+      const m=/^Bearer (.+)$/.exec(req.headers.authorization||"");
+      if(authSecret)auth=m?verifyAuthToken(m[1],authSecret):null;
+      else if(m){const a=Buffer.from(m[1]),b=Buffer.from(authToken);
+        auth=a.length===b.length&&crypto.timingSafeEqual(a,b)?{sub:"token"}:null;}
+      if(!auth)return send(401,{error:"unauthorized"});
+    }
     if(!route)return send(404,{error:"not found",path:url.pathname});
     try{
       const body=await new Promise((resolve,reject)=>{let d="";req.on("data",c=>d+=c);req.on("end",()=>resolve(d));req.on("error",reject);});
       const input=body?JSON.parse(body):{};
-      const program=typeof route==="function"?route({method:req.method,query:Object.fromEntries(url.searchParams),input}):route;
+      const program=typeof route==="function"?route({method:req.method,query:Object.fromEntries(url.searchParams),input,auth}):route;
       const r=await createRuntime({tools,memory:{input:JSON.stringify(input)}}).run(program);
       send(r.status==="DONE"?200:422,{status:r.status,output:r.output,proof:r.proof,reason:r.reason||null});
     }catch(e){send(500,{error:e.message});}
@@ -35,7 +63,59 @@ export function createFileDb(file){
     update(table,where,patch){const d=load();let n=0;
       for(const r of d[table]||[])if(Object.entries(where).every(([k,v])=>r[k]===v)){Object.assign(r,patch);n++;}
       save(d);return n;},
-    count(table){return (load()[table]||[]).length;}
+    count(table){return (load()[table]||[]).length;},
+    // SQL-like subset only: SELECT/INSERT/UPDATE/DELETE, AND-ed WHERE
+    // comparisons, ORDER BY, LIMIT. No JOIN/GROUP/subquery/transaction.
+    query(sql){
+      const s=String(sql).trim().replace(/;$/,"");
+      if(!s||s.includes(";")||s.includes("--"))throw new Error("query: one statement only");
+      const val=t=>{t=t.trim();
+        if(/^-?\d+(\.\d+)?$/.test(t))return Number(t);
+        if(/^'([^']*)'$/.test(t))return t.slice(1,-1);
+        if(t==="true")return true;if(t==="false")return false;if(t==="null")return null;
+        throw new Error(`query: bad value ${t}`);};
+      const ident=t=>{if(!/^[A-Za-z_]\w*$/.test(t))throw new Error(`query: bad identifier ${t}`);return t;};
+      const conds=w=>!w?[]:w.split(/\s+AND\s+/i).map(c=>{
+        const m=c.trim().match(/^(\w+)\s*(>=|<=|!=|=|>|<)\s*(.+)$/);
+        if(!m)throw new Error(`query: bad condition ${c}`);
+        return {col:ident(m[1]),op:m[2],value:val(m[3])};});
+      const match=(r,cs)=>cs.every(({col,op,value})=>{
+        const v=r[col];
+        return op==="="?v===value:op==="!="?v!==value:op===">"?v>value:
+          op==="<"?v<value:op===">="?v>=value:v<=value;});
+      let m;
+      if(m=s.match(/^SELECT\s+(.+?)\s+FROM\s+(\w+)(?:\s+WHERE\s+(.+?))?(?:\s+ORDER\s+BY\s+(\w+)(?:\s+(ASC|DESC))?)?(?:\s+LIMIT\s+(\d+))?$/i)){
+        let rows=(load()[ident(m[2])]||[]).filter(r=>match(r,conds(m[3])));
+        if(m[4]){const c=ident(m[4]),dir=(m[5]||"ASC").toUpperCase()==="DESC"?-1:1;
+          rows=[...rows].sort((a,b)=>(a[c]<b[c]?-1:a[c]>b[c]?1:0)*dir);}
+        if(m[6])rows=rows.slice(0,Number(m[6]));
+        if(m[1].trim()==="*")return rows.map(r=>({...r}));
+        const cols=m[1].split(",").map(c=>ident(c.trim()));
+        return rows.map(r=>Object.fromEntries(cols.map(c=>[c,r[c]])));
+      }
+      if(m=s.match(/^INSERT\s+INTO\s+(\w+)\s*\(([^)]+)\)\s*VALUES\s*\((.+)\)$/i)){
+        const cols=m[2].split(",").map(c=>ident(c.trim()));
+        const vals=m[3].split(",").map(val);
+        if(cols.length!==vals.length)throw new Error("query: insert arity");
+        const row=Object.fromEntries(cols.map((c,i)=>[c,vals[i]]));
+        const d=load();(d[ident(m[1])]??=[]).push(row);save(d);return row;
+      }
+      if(m=s.match(/^UPDATE\s+(\w+)\s+SET\s+(.+?)(?:\s+WHERE\s+(.+))?$/i)){
+        const patch=Object.fromEntries(m[2].split(",").map(p=>{
+          const pm=p.trim().match(/^(\w+)\s*=\s*(.+)$/);
+          if(!pm)throw new Error(`query: bad assignment ${p}`);
+          return [ident(pm[1]),val(pm[2])];}));
+        const d=load();let n=0;
+        for(const r of d[ident(m[1])]||[])if(match(r,conds(m[3]))){Object.assign(r,patch);n++;}
+        save(d);return n;
+      }
+      if(m=s.match(/^DELETE\s+FROM\s+(\w+)(?:\s+WHERE\s+(.+))?$/i)){
+        const d=load(),t=ident(m[1]),before=(d[t]||[]).length;
+        d[t]=(d[t]||[]).filter(r=>!match(r,conds(m[2])));save(d);
+        return before-d[t].length;
+      }
+      throw new Error("query: unsupported SQL-like statement");
+    }
   };
 }
 
@@ -59,6 +139,49 @@ export function trainLinear(xs,ys){
   const predict=x=>w*x+b;
   const mse=ys.reduce((a,y,i)=>a+(y-predict(xs[i]))**2,0)/n;
   return {w,b,predict,mse,n};
+}
+
+// Binary logistic regression, deterministic full-batch gradient descent.
+// Bound: numeric features only, no regularisation/feature scaling/deep ML.
+export function trainLogistic(X,y,{epochs=500,lr=0.1}={}){
+  if(!Array.isArray(X)||X.length<2||X.length!==y.length)throw new Error("trainLogistic needs paired X/y, n>=2");
+  const d=X[0].length;
+  if(!d||X.some(r=>!Array.isArray(r)||r.length!==d||r.some(v=>typeof v!=="number")))
+    throw new Error("trainLogistic: numeric feature rows of equal length");
+  if(y.some(v=>v!==0&&v!==1))throw new Error("trainLogistic: labels must be 0/1");
+  let w=Array(d).fill(0),b=0;
+  const sig=z=>1/(1+Math.exp(-z));
+  for(let e=0;e<epochs;e++){
+    const gw=Array(d).fill(0);let gb=0;
+    for(let i=0;i<X.length;i++){
+      const p=sig(w.reduce((a,wj,j)=>a+wj*X[i][j],b)),err=p-y[i];
+      for(let j=0;j<d;j++)gw[j]+=err*X[i][j];gb+=err;
+    }
+    for(let j=0;j<d;j++)w[j]-=lr*gw[j]/X.length;
+    b-=lr*gb/X.length;
+  }
+  const predictProba=x=>{const row=Array.isArray(x)?x:[x];return sig(w.reduce((a,wj,j)=>a+wj*row[j],b));};
+  const predict=x=>predictProba(x)>=0.5?1:0;
+  const accuracy=X.reduce((a,x,i)=>a+(predict(x)===y[i]?1:0),0)/X.length;
+  return {w,b,predict,predictProba,accuracy,n:X.length};
+}
+
+// Multiclass nearest-centroid classifier. Bound: Euclidean, unscaled.
+export function trainClassifier(X,y){
+  if(!Array.isArray(X)||X.length<2||X.length!==y.length)throw new Error("trainClassifier needs paired X/y, n>=2");
+  const d=X[0].length;
+  if(!d||X.some(r=>!Array.isArray(r)||r.length!==d||r.some(v=>typeof v!=="number")))
+    throw new Error("trainClassifier: numeric feature rows of equal length");
+  const groups={};
+  X.forEach((x,i)=>(groups[String(y[i])]??=[]).push(x));
+  const centroids=Object.entries(groups).map(([label,rows])=>({
+    label:isNaN(Number(label))?label:Number(label),
+    center:Array.from({length:d},(_,j)=>rows.reduce((a,r)=>a+r[j],0)/rows.length)}));
+  const predict=x=>centroids
+    .map(c=>({label:c.label,dist:c.center.reduce((a,cj,j)=>a+(cj-x[j])**2,0)}))
+    .sort((a,b)=>a.dist-b.dist)[0].label;
+  const accuracy=X.reduce((a,x,i)=>a+(predict(x)===y[i]?1:0),0)/X.length;
+  return {centroids,predict,accuracy,n:X.length,classes:centroids.map(c=>c.label)};
 }
 
 export function runInWorker(program,{timeoutMs=10000}={}){

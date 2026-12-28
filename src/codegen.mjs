@@ -8,7 +8,7 @@ const STD_DIR=path.join(path.dirname(fileURLToPath(import.meta.url)),"..","std")
 // Jerusalem -> native JS codegen for the programming core.
 // Reference interpreter stays truth; codegen must match it identically.
 const PROG=new Set(["SET","WHEN","ELSE","LOOP","END","FN","RETURN","PRINT","LIST","PUSH","SETAT","MODULE","RECORD","SETF"]);
-const SKIP=new Set(["ASL","GOAL","HOLD","REPORT","JSD","CONTEXT","TARGET","COST"]);
+const SKIP=new Set(["ASL","GOAL","HOLD","REPORT","JSD","CONTEXT","TARGET","COST","INTERFACE"]);
 // EXAM-001 F-01/F-03/F-08: codegen must match interpreter semantics:
 // unknown variables/functions and wrong arity throw, FN locals do not
 // leak, nested FN has its own frame, &&/|| yield booleans.
@@ -134,7 +134,7 @@ export function compileToJs(text,{maxSteps=10000000,importDir=null}={}){
         emit(`${readVar(parts[0].trim())}.push(${exprJs(parts.slice(1).join(","))});`);break;}
       case "SETAT":{const parts=splitTop(l.frame);
         emit(`__setat(${readVar(parts[0].trim())},${exprJs(parts[1])},${exprJs(parts.slice(2).join(","))});`);break;}
-      case "RECORD":{const m=l.frame.match(/^([a-z][a-z0-9_]*)\s*=\s*(.*)$/);
+      case "RECORD":{const m=l.frame.match(/^([a-z][a-z0-9_]*)(?:\s*:\s*[A-Z][A-Za-z0-9_]*)?\s*=\s*(.*)$/);
         const fields=m[2].trim()?splitTop(m[2]).map(part=>{
           const fm=part.match(/^([a-z][a-z0-9_]*)\s*:\s*(.+)$/);
           return `${fm[1]}:${exprJs(fm[2])}`;}):[];

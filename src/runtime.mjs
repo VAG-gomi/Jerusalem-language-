@@ -201,8 +201,11 @@ export function createRuntime({tools={},delegates={},memory={},timeoutMs=5000,
             arr[idx]=await ev(parts.slice(2).join(","),env);last=arr;
             record(l,JSON.stringify(arr));pc++;continue;
           }
+          if(l.head==="INTERFACE"){
+            record(l,"interface "+(l.frame.match(/^([A-Z][A-Za-z0-9_]*)/)||[])[1]);pc++;continue;
+          }
           if(l.head==="RECORD"){
-            const m=l.frame.match(/^([a-z][a-z0-9_]*)\s*=\s*(.*)$/);
+            const m=l.frame.match(/^([a-z][a-z0-9_]*)(?:\s*:\s*[A-Z][A-Za-z0-9_]*)?\s*=\s*(.*)$/);
             const obj={};
             for(const part of m[2].trim()?splitTop(m[2]):[]){
               const fm=part.match(/^([a-z][a-z0-9_]*)\s*:\s*(.+)$/);

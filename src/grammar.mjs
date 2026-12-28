@@ -5,7 +5,7 @@ export const VERBS = ["GOAL","PLAN","ACT","ASK","HOLD","LINK","VERIFY","REPORT",
 // JEPA family verbs: language resembles JEPA architecture itself.
 export const JEPA_VERBS = ["CONTEXT","TARGET","PREDICT","ENERGY","ROLLOUT","COST"];
 // Programming core: usable language, not only agent lines.
-export const PROG_VERBS = ["SET","WHEN","ELSE","LOOP","END","FN","RETURN","PRINT","LIST","PUSH","SETAT","MODULE","RECORD","SETF","IMPORT"];
+export const PROG_VERBS = ["SET","WHEN","ELSE","LOOP","END","FN","RETURN","PRINT","LIST","PUSH","SETAT","MODULE","RECORD","SETF","IMPORT","INTERFACE"];
 export const HEADS = [...ROOTS, ...VERBS, ...JEPA_VERBS, ...PROG_VERBS];
 export const OPERATORS = {">":"activates","!":"overrides","?":"tests","&":"holds together",":":"expressed through","~":"trace"};
 export const DEPTHS = {N:"surface",K:"self-revealing",S:"context",J:"gathered whole"};

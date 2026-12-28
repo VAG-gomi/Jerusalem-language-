@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.41.0 — 2026-12-28
+
+Deep card: auth-token HTTP host (HMAC bearer, expiry), SQL-like query subset on file DB, ML classification (logistic + centroid), INTERFACE checker with extends + runtime/codegen declaration, self-host structural parser. Tests 149/149. Bounds: no TLS/users/refresh, no JOIN/transactions, checker-level interfaces, autonomy/production UNKNOWN.
+
 ## v0.40.0 — 2026-12-28
 
 Investigator 9 domains incl package manager, budget-480 run, deepened order/cart/report. Autonomy UNKNOWN, production UNKNOWN.
