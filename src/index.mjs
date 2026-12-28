@@ -5,6 +5,7 @@ export {narrate} from "./narrator.mjs";
 export {encodeHeads,decodeHeads} from "./codes.mjs";
 export {createRuntime,verifyTrace,demoTools,fileTools,clockTools,classifyTool,CANONICAL_CAPABILITIES,validateCapabilities} from "./runtime.mjs";
 export {connectMcpServer,mcpToolsAsRuntime} from "./mcp-client.mjs";
+export {PACKAGE_NAME,PACKAGE_VERSION} from "./version.mjs";
 export {createAgent,delegateTo,createTwoAgents} from "./agents.mjs";
 export {createJepa,generatePrograms,toPairs,lineFeatures} from "./jepa.mjs";
 export {proposeAndRun,programEnergy} from "./shell.mjs";

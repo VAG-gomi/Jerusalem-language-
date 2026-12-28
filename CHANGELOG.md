@@ -1,5 +1,24 @@
 # Changelog
 
+## Unreleased
+Council bug hunt v0.43 repairs (10 findings): len/sum/get list-only on
+every backend (tlen is string length; browser gained the standard
+builtins table); nested FN lexical capture in interpreter + JS codegen
+(recursion-safe, SET shadows); selfhost no-space assignment
+(`LIST [xs=3,1]`, `SET [x=10]`, `RECORD [r=a: 5]`); HTTP host method
+allowlist (default GET/POST, explicit opt-in for others, 405 + Allow);
+renderUi safe tag/URL allowlist (script/iframe/srcdoc/style and
+javascript:/data:text/html never pass); CLI usage/file errors are clean
+exit-2 lines, no stack traces; account usernames case-insensitive
+(canonical lowercase subject, legacy file migration, no case
+duplicates); MCP server/client identity from package.json
+(jerusalem-language + version, no stale GRIM); restore() validates
+snapshot atomically (bad types throw, prior state untouched);
+completions() TypeError on non-string prefix. Investigator families
+added: parity capture/len-type/spacing, browser capture/spacing,
+host http-method/account-case/ui-dangerous, live-MCP identity.
+Bounds: strong autonomy/production still UNKNOWN.
+
 ## v0.43.0 — 2026-12-28
 Strong-autonomy selection: investigateAutonomously/coverageMap/
 selectInvariant — loop selects own domain+invariant from coverage map

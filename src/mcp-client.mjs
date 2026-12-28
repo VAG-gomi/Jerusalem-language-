@@ -1,6 +1,7 @@
 import {spawn} from "node:child_process";
 import {createInterface} from "node:readline";
 import {classifyTool} from "./runtime.mjs";
+import {PACKAGE_NAME,PACKAGE_VERSION} from "./version.mjs";
 // Minimal MCP stdio client: JSON-RPC 2.0, newline-delimited.
 // Bridge law: only allowlisted MCP tools become runtime tools.
 export async function connectMcpServer(command,args=[],{timeoutMs=10000}={}){
@@ -24,7 +25,7 @@ export async function connectMcpServer(command,args=[],{timeoutMs=10000}={}){
     send({jsonrpc:"2.0",id,method,params});
   });
   const init=await request("initialize",{protocolVersion:"2024-11-05",
-    capabilities:{},clientInfo:{name:"grim-agent-language",version:"0.3.0"}});
+    capabilities:{},clientInfo:{name:PACKAGE_NAME,version:PACKAGE_VERSION}});
   send({jsonrpc:"2.0",method:"notifications/initialized"});
   return {init,proc,
     listTools:async()=>(await request("tools/list")).tools||[],

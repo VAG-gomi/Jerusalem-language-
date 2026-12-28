@@ -3,10 +3,11 @@
 // Tools: validate_program, narrate_program, add_numbers, echo.
 import {createInterface} from "node:readline";
 import {validate,narrate} from "./index.mjs";
+import {PACKAGE_NAME,PACKAGE_VERSION} from "./version.mjs";
 const TOOLS=[
- {name:"validate_program",description:"Validate a GRIM agent language program; returns PASS or REPAIR reason",
+ {name:"validate_program",description:"Validate a Jerusalem language program; returns PASS or REPAIR reason",
   inputSchema:{type:"object",properties:{text:{type:"string"}},required:["text"]}},
- {name:"narrate_program",description:"Narrate a GRIM agent language program in plain English",
+ {name:"narrate_program",description:"Narrate a Jerusalem language program in plain English",
   inputSchema:{type:"object",properties:{text:{type:"string"}},required:["text"]}},
  {name:"add_numbers",description:"Add two numbers",
   inputSchema:{type:"object",properties:{a:{type:"number"},b:{type:"number"}},required:["a","b"]}},
@@ -52,7 +53,7 @@ createInterface({input:process.stdin}).on("line",line=>{
   try{
     let result;
     if(msg.method==="initialize")result={protocolVersion:"2024-11-05",
-      capabilities:{tools:{}},serverInfo:{name:"grim-agent-language",version:"0.3.0"}};
+      capabilities:{tools:{}},serverInfo:{name:PACKAGE_NAME,version:PACKAGE_VERSION}};
     else if(msg.method==="tools/list")result={tools:TOOLS};
     else if(msg.method==="tools/call"){
       try{result={content:[{type:"text",text:call(msg.params?.name,msg.params?.arguments)}]};}

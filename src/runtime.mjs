@@ -42,13 +42,33 @@ class Env{
   get(k){return this.vars.has(k)?this.vars.get(k):this.parent?.get(k);}
   set(k,v){this.vars.set(k,v);}
 }
+const isPlainObject=v=>v!==null&&typeof v==="object"&&!Array.isArray(v)&&
+  (Object.getPrototypeOf(v)===Object.prototype||Object.getPrototypeOf(v)===null);
+function validateMemory(memory,label){
+  if(!isPlainObject(memory))throw new Error(`${label}: memory must be a plain object`);
+  for(const[k,v]of Object.entries(memory))
+    if(!["string","number","boolean"].includes(typeof v)&&v!==null)
+      throw new Error(`${label}: memory.${k} must be a string, number, boolean, or null`);
+  return Object.entries(memory);
+}
+function validateSnapshot(snap){
+  if(!isPlainObject(snap))throw new Error("restore: snapshot must be a plain object");
+  const memory=validateMemory(snap.memory??{},"restore");
+  const links=snap.links??{};
+  if(!isPlainObject(links))throw new Error("restore: links must be a plain object");
+  const linkEntries=Object.entries(links).map(([k,arr])=>{
+    if(!Array.isArray(arr)||arr.some(x=>typeof x!=="string"))
+      throw new Error(`restore: links.${k} must be an array of strings`);
+    return[k,[...arr]];});
+  return{memory,links:linkEntries};
+}
 export function createRuntime({tools={},delegates={},memory={},timeoutMs=5000,
   jepa=null,maxSteps=1000000,traceMode="full",importDir=null}={}){
   const snapReg=reg=>new Map(Object.entries(reg||{}).map(([k,e])=>[k,
     {run:typeof e==="function"?e:e?.run,
      capabilities:Array.isArray(e?.capabilities)?Object.freeze([...e.capabilities]):e?.capabilities}]));
   const toolReg=snapReg(tools),delegateReg=snapReg(delegates);
-  const mem=new Map(Object.entries(memory));
+  const mem=new Map(validateMemory(memory,"createRuntime"));
   const links=new Map();
   const link=(a,b)=>{
     for(const [x,y] of [[a,b],[b,a]]){
@@ -131,7 +151,22 @@ export function createRuntime({tools={},delegates={},memory={},timeoutMs=5000,
       trace.push(e);prev=e.hash;
     };
     const globalEnv=new Env();
-    async function callFn(name,args){
+    // Scoped function registry: nested definitions keep their own closure
+    // entry; a recursive outer call must not overwrite an inner FN that an
+    // earlier outer frame still needs. Lookup picks the entry whose
+    // defining env is the caller env or one of its ancestors.
+    const registerFunction=(name,entry)=>{
+      const entries=functions.get(name)||[];
+      const at=entries.findIndex(e=>e.start===entry.start&&e.closure===entry.closure);
+      if(at>=0)entries[at]=entry;else entries.push(entry);
+      functions.set(name,entries);};
+    const lookupFunction=(name,callerEnv)=>{
+      const entries=functions.get(name)||[];
+      for(let i=entries.length-1;i>=0;i--){
+        for(let e=callerEnv;e;e=e.parent)
+          if(e===entries[i].closure)return entries[i];}
+      return null;};
+    async function callFn(name,args,callerEnv=globalEnv){
       if(name==="get"){const [arr,idx]=args;
         if(!Array.isArray(arr))throw new Error("get needs a list");
         if(idx<0||idx>=arr.length)throw new Error(`index ${idx} out of bounds len ${arr.length}`);
@@ -148,17 +183,21 @@ export function createRuntime({tools={},delegates={},memory={},timeoutMs=5000,
           throw new Error(`no field ${field}`);
         return obj[field];}
       if(name in BUILTINS)return BUILTINS[name](...args);
-      const fn=functions.get(name);
+      const fn=lookupFunction(name,callerEnv);
       if(!fn)throw new Error(`unknown function ${name}`);
       if(args.length!==fn.params.length)
         throw new Error(`${name} expects ${fn.params.length} args, got ${args.length}`);
-      const env=new Env(globalEnv);
+      // Lexical capture: a nested FN reads its defining environment
+      // (browser/selfhost semantics), not only globals. SET still writes
+      // the callee frame, so captured reads do not leak writes outward.
+      const env=new Env(fn.closure||globalEnv);
       fn.params.forEach((p,i)=>env.set(p,args[i]));
       const sig=await execRange(fn.start+1,fn.end,env);
       return sig?.returnValue??null;
     }
     const ev=async(expr,env)=>{try{return evalExprSync(expr,env);}
-      catch(e){if(e.message==="__needs_async__")return evalExpr(expr,env,callFn);throw e;}};
+      catch(e){if(e.message==="__needs_async__")
+        return evalExpr(expr,env,(name,args)=>callFn(name,args,env));throw e;}};
     // returns signal {halt} or {returnValue} or null
     async function execRange(start,end,env){
       const loopState=new Map();
@@ -175,8 +214,8 @@ export function createRuntime({tools={},delegates={},memory={},timeoutMs=5000,
             const mod=l.frame.trim(),end=match.get(pc);
             for(let i=pc+1;i<end;i++)if(L[i].head==="FN"){
               const parts=L[i].frame.trim().split(/\s+/);
-              functions.set(`${mod}.${parts[0]}`,
-                {params:parts.slice(1),start:i,end:match.get(i)});
+              registerFunction(`${mod}.${parts[0]}`,
+                {params:parts.slice(1),start:i,end:match.get(i),closure:env});
             }
             record(l,"module "+mod);pc=end+1;continue;
           }
@@ -229,7 +268,7 @@ export function createRuntime({tools={},delegates={},memory={},timeoutMs=5000,
           }
           if(l.head==="FN"){
             const parts=l.frame.trim().split(/\s+/);
-            functions.set(parts[0],{params:parts.slice(1),start:pc,end:match.get(pc)});
+            registerFunction(parts[0],{params:parts.slice(1),start:pc,end:match.get(pc),closure:env});
             record(l,"defined");pc=match.get(pc)+1;continue;
           }
           if(l.head==="RETURN"){
@@ -385,8 +424,9 @@ export function createRuntime({tools={},delegates={},memory={},timeoutMs=5000,
   return {run,
     snapshot:()=>({memory:Object.fromEntries(mem),
       links:Object.fromEntries([...links].map(([k,s])=>[k,[...s]]))}),
-    restore:snap=>{mem.clear();Object.entries(snap.memory||{}).forEach(([k,v])=>mem.set(k,v));
-      links.clear();Object.entries(snap.links||{}).forEach(([k,arr])=>links.set(k,new Set(arr)));}};
+    restore:snap=>{const valid=validateSnapshot(snap); // atomic: validate first
+      mem.clear();valid.memory.forEach(([k,v])=>mem.set(k,v));
+      links.clear();valid.links.forEach(([k,arr])=>links.set(k,new Set(arr)));}};
 }
 // Explicit capability classification for host tools. Plain functions are
 // unclassified and detained under HOLD; classify(fn,["compute"]) or

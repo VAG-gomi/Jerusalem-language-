@@ -44,7 +44,18 @@ export function createAccountStore({secret,file=null,accessTtlSeconds=900,
   refreshTtlSeconds=7*24*3600,now=()=>Date.now()}={}){
   if(!secret)throw new Error("createAccountStore needs secret");
   let data={users:{},sessions:{}};
-  const load=()=>{if(file&&fs.existsSync(file))data=JSON.parse(fs.readFileSync(file,"utf8"));};
+  // Usernames are case-insensitive: canonical key/subject is lowercase,
+  // display name preserved on the user record. Legacy files with mixed
+  // case keys (or case duplicates) migrate on load, first record wins.
+  const canon=name=>String(name||"").trim().toLowerCase();
+  const load=()=>{if(file&&fs.existsSync(file))data=JSON.parse(fs.readFileSync(file,"utf8"));
+    data.users??={};data.sessions??={};
+    const users={};
+    for(const[name,user]of Object.entries(data.users)){
+      const key=canon(name);
+      if(!(key in users))users[key]={...user,displayName:user.displayName||name};}
+    data.users=users;
+    for(const s of Object.values(data.sessions))s.subject=canon(s.subject);};
   const save=()=>{if(!file)return;
     fs.mkdirSync(path.dirname(path.resolve(file)),{recursive:true});
     const tmp=file+".tmp";fs.writeFileSync(tmp,JSON.stringify(data,null,2),{mode:0o600});
@@ -67,13 +78,15 @@ export function createAccountStore({secret,file=null,accessTtlSeconds=900,
       if(!/^[A-Za-z0-9_.-]{3,64}$/.test(name))throw new Error("register: bad username");
       if(String(password||"").length<8)throw new Error("register: password needs 8+ chars");
       load();
-      if(data.users[name])throw new Error("register: username taken");
+      const key=canon(name);
+      if(data.users[key])throw new Error("register: username taken");
       const salt=crypto.randomBytes(16).toString("hex");
-      data.users[name]={salt,passwordHash:hashPassword(password,salt),createdAt:now()};
-      save();return issue(name);},
+      data.users[key]={salt,passwordHash:hashPassword(password,salt),
+        createdAt:now(),displayName:name};
+      save();return issue(key);},
     login(username,password){
       load();
-      const name=String(username||"").trim(),user=data.users[name];
+      const name=canon(username),user=data.users[name];
       // Same error + same scrypt cost for unknown user and wrong password.
       const salt=user?user.salt:"0".repeat(32);
       const got=Buffer.from(hashPassword(password||"",salt),"hex");
@@ -102,7 +115,7 @@ export function createAccountStore({secret,file=null,accessTtlSeconds=900,
       const claims=verifyAuthToken(accessToken,secret,{now:now()});
       if(!claims?.sid)return null;
       const s=data.sessions[claims.sid];
-      if(!s||s.revoked||s.expiresAt<=now()||s.subject!==claims.sub)return null;
+      if(!s||s.revoked||s.expiresAt<=now()||s.subject!==canon(claims.sub))return null;
       return claims;},
     revoke(sessionId){load();const s=data.sessions[sessionId];
       if(s){s.revoked=true;save();}return!!s;},
@@ -111,30 +124,38 @@ export function createAccountStore({secret,file=null,accessTtlSeconds=900,
       for(const s of Object.values(data.sessions))
         if(s.refreshHash===h||s.usedHashes.includes(h)){s.revoked=true;save();return true;}
       return false;},
-    revokeAll(subject){load();let n=0;
+    revokeAll(subject){load();let n=0;const key=canon(subject);
       for(const s of Object.values(data.sessions))
-        if(s.subject===subject&&!s.revoked){s.revoked=true;n++;}
+        if(s.subject===key&&!s.revoked){s.revoked=true;n++;}
       save();return n;},
-    sessionCount(subject){load();
+    sessionCount(subject){load();const key=subject?canon(subject):null;
       return Object.values(data.sessions)
-        .filter(s=>!s.revoked&&s.expiresAt>now()&&(!subject||s.subject===subject)).length;}
+        .filter(s=>!s.revoked&&s.expiresAt>now()&&(!key||s.subject===key)).length;}
   };
 }
 
 export function createHttpHost({routes={},tools={},authSecret=null,authToken=null,
-  accounts=null,authRoutes=false,tls=null}={}){
+  accounts=null,authRoutes=false,tls=null,methods=["GET","POST"]}={}){
   if(tls&&(!tls.key||!tls.cert))
     throw new Error("createHttpHost tls needs {key, cert} (PEM string/Buffer)");
+  // Method allowlist (defence in depth like registry R-01): routes run
+  // only on declared methods, default GET/POST. A host that truly needs
+  // PUT/DELETE opts in explicitly via methods:[...].
+  if(!Array.isArray(methods)||!methods.length||
+     methods.some(m=>typeof m!=="string"||!/^[A-Za-z]+$/.test(m)))
+    throw new Error("createHttpHost methods must be a non-empty array of method names");
+  const allowedMethods=new Set(methods.map(m=>m.toUpperCase()));
   const handler=async(req,res)=>{
     const url=new URL(req.url,"http://localhost");
-    const send=(code,obj)=>{res.writeHead(code,{"content-type":"application/json"});res.end(JSON.stringify(obj));};
+    const send=(code,obj,headers={})=>{res.writeHead(code,{"content-type":"application/json",...headers});res.end(JSON.stringify(obj));};
     const readBody=async()=>{const body=await new Promise((resolve,reject)=>{
       let d="";req.on("data",c=>d+=c);req.on("end",()=>resolve(d));req.on("error",reject);});
       return body?JSON.parse(body):{};};
     try{
       // Account endpoints (opt-in): register/login/refresh/logout.
       if(accounts&&authRoutes&&url.pathname.startsWith("/auth/")){
-        if(req.method!=="POST")return send(405,{error:"method not allowed"});
+        if(req.method!=="POST")
+          return send(405,{error:"method not allowed"},{allow:"POST"});
         const input=await readBody();
         try{
           if(url.pathname==="/auth/register")return send(201,accounts.register(input.username,input.password));
@@ -144,6 +165,9 @@ export function createHttpHost({routes={},tools={},authSecret=null,authToken=nul
         }catch(e){return send(401,{error:e.message});}
         return send(404,{error:"not found",path:url.pathname});
       }
+      if(!allowedMethods.has(String(req.method||"").toUpperCase()))
+        return send(405,{error:"method not allowed"},
+          {allow:[...allowedMethods].join(", ")});
       let auth=null;
       if(authSecret||authToken||accounts){
         const m=/^Bearer (.+)$/.exec(req.headers.authorization||"");
@@ -238,16 +262,46 @@ export function createFileDb(file){
 }
 
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+// renderUi is a safe-subset renderer, not an HTML passthrough: tag
+// allowlist (script/iframe/object/embed/style/link/meta/base/form-less
+// active content becomes div), on*/style/srcdoc attrs dropped, and URL
+// attributes scheme-checked (javascript:/vbscript:/data:text/html etc.
+// never pass; data:image/* raster only for src/poster).
+const SAFE_TAGS=new Set(("a abbr article aside audio b blockquote br button "+
+  "caption code dd details div dl dt em figcaption figure footer h1 h2 h3 "+
+  "h4 h5 h6 header hr i img input label li main nav ol option p pre section "+
+  "select small source span strong sub summary sup table tbody td textarea "+
+  "tfoot th thead tr track u ul video").split(" "));
+const URL_ATTRS=new Set(["href","src","action","formaction","poster","cite",
+  "background","data","xlink:href","ping","manifest"]);
+function safeUrl(attr,value){
+  const raw=String(value);
+  const compact=raw.replace(/[\u0000-\u0020\u007f]/g,"");
+  const m=compact.match(/^([a-z][a-z0-9+.-]*):/i);
+  if(!m)return raw; // relative / fragment / query
+  const scheme=m[1].toLowerCase();
+  if(["http","https","mailto","tel"].includes(scheme))return raw;
+  if(scheme==="data"&&(attr==="src"||attr==="poster")&&
+     /^data:image\/(png|jpe?g|gif|webp);/i.test(compact))return raw;
+  return null;
+}
 export function renderUi(node){
   if(node==null)return "";
   if(typeof node!=="object")return esc(node);
-  const tag=/^[a-z][a-z0-9-]*$/i.test(node.tag||"div")?node.tag||"div":"div";
+  const wanted=String(node.tag||"div").toLowerCase();
+  const tag=SAFE_TAGS.has(wanted)?wanted:"div";
   // Fail closed on attribute names: a name with spaces/quotes would inject
   // new attributes (e.g. "x onload"), and on* handlers are code, not data.
   const attrs=Object.entries(node.attrs||{})
-    .filter(([k])=>/^[a-zA-Z][a-zA-Z0-9_.:-]*$/.test(k)&&!/^on/i.test(k))
-    .map(([k,v])=>` ${k}="${esc(v)}"`).join("");
-  const kids=(node.children||[]).map(renderUi).join("");
+    .filter(([k])=>/^[a-zA-Z][a-zA-Z0-9_.:-]*$/.test(k)&&!/^on/i.test(k)&&
+      !["style","srcdoc"].includes(k.toLowerCase()))
+    .map(([k,v])=>{
+      if(URL_ATTRS.has(k.toLowerCase())){
+        const url=safeUrl(k.toLowerCase(),v);
+        if(url===null)return "";
+        return ` ${k}="${esc(url)}"`;}
+      return ` ${k}="${esc(v)}"`;}).join("");
+  const kids=(Array.isArray(node.children)?node.children:[]).map(renderUi).join("");
   return `<${tag}${attrs}>${node.text?esc(node.text):""}${kids}</${tag}>`;
 }
 

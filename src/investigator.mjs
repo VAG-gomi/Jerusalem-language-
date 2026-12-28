@@ -35,7 +35,7 @@ export const UNKNOWN_TAXONOMY=Object.freeze([
 
 export const INVARIANTS=Object.freeze([
   {id:"INV-PARITY",domain:"differential",
-   statement:"Interpreter and JS codegen agree on status class and output for every generated program; C agrees or explicitly rejects outside its subset.",
+   statement:"Interpreter and JS codegen agree on status class and output for every generated program (incl. nested-FN lexical capture, len/sum/get type rejection, no-space assignment); C agrees or explicitly rejects outside its subset.",
    falsifier:"A generated program whose interpreter and JS outcomes differ, or whose C outcome differs without explicit subset rejection."},
   {id:"INV-HOLD",domain:"detention",
    statement:"Under HOLD, a tool whose declared capability is held, missing, empty, or non-canonical is never invoked; a non-held canonical tool may run.",
@@ -59,13 +59,13 @@ export const INVARIANTS=Object.freeze([
    statement:"Signed packages install only if hash+signature verify and source cannot act; tampered/acting/bad-name packages are rejected before install.",
    falsifier:"A tampered, acting, or bad-name package installs, or a genuine signed package fails."},
   {id:"INV-HOST",domain:"host-deep",
-   statement:"Host/deep surfaces fail closed and agree with independent expectation: auth tokens verify only if well-formed, unexpired, and correctly signed; HTTPS host serves only with caller key/cert and account sessions register/login/refresh-rotate/revoke fail closed (wrong password, reuse, expiry, revocation never authenticate); HTTP enforces auth/routing and HOLD; file DB and SQL-like queries persist and return exactly matching rows, rejecting unsupported statements without mutation; UI rendering cannot inject markup or attributes; ML trainers (linear/logistic/centroid/tree/forest/MLP) fit separable/exact/nonlinear data deterministically, metrics/CV agree with hand computation, and reject invalid/non-finite training data; real-app composition (accounts+host+DB+ML ensemble+UI) scores under proof, detains payment, persists orders, escapes dashboard; worker runs return the same status/output/proof class as the runtime.",
+   statement:"Host/deep surfaces fail closed and agree with independent expectation: auth tokens verify only if well-formed, unexpired, and correctly signed; HTTPS host serves only with caller key/cert and account sessions register/login/refresh-rotate/revoke fail closed (wrong password, reuse, expiry, revocation never authenticate; usernames case-insensitive, no case duplicates); HTTP enforces method allowlist (default GET/POST), auth/routing and HOLD; file DB and SQL-like queries persist and return exactly matching rows, rejecting unsupported statements without mutation; UI rendering cannot inject markup, attributes, dangerous tags, or javascript:/data:text/html URLs; ML trainers (linear/logistic/centroid/tree/forest/MLP) fit separable/exact/nonlinear data deterministically, metrics/CV agree with hand computation, and reject invalid/non-finite training data; real-app composition (accounts+host+DB+ML ensemble+UI) scores under proof, detains payment, persists orders, escapes dashboard; worker runs return the same status/output/proof class as the runtime.",
    falsifier:"A malformed/tampered/expired token verifies, a wrong-password/reused/expired/revoked account credential authenticates, HTTPS serves without valid key/cert, an unauthenticated or held HTTP action executes, DB/SQL results or persistence diverge or a rejected statement mutates data, UI input injects markup/attributes, an ML trainer mispredicts exact/separable/nonlinear data, is nondeterministic for its seed, metrics/CV disagree, or accepts invalid/non-finite data, the real app executes payment, mispredicts its seed rule, loses orders, or injects dashboard markup, or a worker result diverges."},
   {id:"INV-LIVE-MCP",domain:"live-mcp-subprocess",
-   statement:"Live MCP subprocess protocol fails closed and agrees with expectation: initialize/list/call over stdio return declared tools and exact results; declared permitted tools run under HOLD with valid proof, undeclared/held/allowlist-excluded tools never execute; unknown tool/method, malformed JSON, and missing/wrong-typed/non-finite arguments produce explicit errors (never silent success); concurrent calls are id-matched; restart works and server exit rejects rather than hangs.",
+   statement:"Live MCP subprocess protocol fails closed and agrees with expectation: initialize/list/call over stdio return Jerusalem package identity, declared tools and exact results; declared permitted tools run under HOLD with valid proof, undeclared/held/allowlist-excluded tools never execute; unknown tool/method, malformed JSON, and missing/wrong-typed/non-finite arguments produce explicit errors (never silent success); concurrent calls are id-matched; restart works and server exit rejects rather than hangs.",
    falsifier:"A live MCP call silently succeeds on malformed input, an undeclared/held/excluded tool executes, concurrent results mismatch their ids, malformed JSON gets no parse error, or exit/restart hangs or diverges."},
   {id:"INV-BROWSER",domain:"browser-build",
-   statement:"Browser build (browser/index.mjs) agrees with the Node interpreter on generated core programs (arithmetic, loops, FN/recursion, lists, records, modules, strings, scope isolation); invalid core programs and host lines (ACT/IMPORT/delegate/agent heads) fail closed by throwing; no host access via globals or prototype fields; step cap bounds infinite loops.",
+   statement:"Browser build (browser/index.mjs) agrees with the Node interpreter on generated core programs (arithmetic, loops, FN/recursion, lists, records, modules, strings, scope isolation, nested-FN capture, no-space assignment); invalid core programs and host lines (ACT/IMPORT/delegate/agent heads) fail closed by throwing; no host access via globals or prototype fields; step cap bounds infinite loops.",
    falsifier:"A core program whose browser output/status differs from the interpreter, an invalid or host-line program that returns success in the browser, a global/prototype value reachable from a browser program, or an infinite loop not stopped by the step cap."},
   {id:"INV-REGISTRY",domain:"registry-server",
    statement:"Registry server serves only exact complete signed package files under the registry directory via GET: list reflects only complete packages, unknown/malformed/traversal/symlink-escape/non-GET requests get explicit errors without crash, leak, or mutation; fetchPackage validates name/version, writes only inside its target, leaves no partial or unverified overwrite, and fetched packages install only if hash+signature verify and source cannot act (dependencies fetched too); genuine packages round-trip exactly.",
@@ -87,7 +87,7 @@ const wrap=body=>`ASL [creator: investigator]\nGOAL [test invariant]\nHOLD [dele
 function genProgram(r){
   const a=int(r,-20,50),b=int(r,1,30),c=int(r,2,12),op=pick(r,["+","-","*","%"]);
   const cmp=pick(r,["<","<=",">",">=","==","!="]);
-  const family=pick(r,["arith","loop","when","fn","list","bool","nested","while","invalid","float"]);
+  const family=pick(r,["arith","loop","when","fn","list","bool","nested","while","invalid","float","capture","len-type","spacing"]);
   switch(family){
     case "arith":return{family,program:wrap(`SET [x = ${a} ${op} ${b}]\nSET [y = x ${pick(r,["+","-","*"])} ${c}]\nPRINT [y]`)};
     case "loop":return{family,program:wrap(`SET [t = 0]\nLOOP [i from 1 to ${c}]\nSET [t = t + i * ${int(r,1,5)}]\nEND\nPRINT [t]`)};
@@ -101,6 +101,9 @@ function genProgram(r){
       `PRINT [missing${int(r,1,999)}]`,
       `SET [x = ${a} % 0]\nPRINT [x]`,
       `LIST [xs = 1, 2]\nPRINT [get(xs, ${int(r,5,50)})]`]))};
+    case "capture":return{family,program:wrap(`FN [outer n]\nSET [x = n + ${c}]\nFN [inner]\nRETURN [x]\nEND\nWHEN [n > 0]\nPRINT [outer(n - 1)]\nEND\nRETURN [inner()]\nEND\nPRINT [outer(${int(r,1,4)})]`)};
+    case "len-type":return{family,program:wrap(pick(r,[`PRINT [len("s${a}")]`,`PRINT [sum("s${a}")]`,`PRINT [get("s${a}", 0)]`,`LIST [xs = ${a}, ${b}]\nPRINT [len(xs) + tlen("s${c}")]`]))};
+    case "spacing":return{family,program:wrap(pick(r,[`LIST [xs=${a},${b}]\nPRINT [sum(xs)]`,`SET [x=${a}]\nPRINT [x+${c}]`,`RECORD [r=a: ${b}]\nPRINT [getf(r, "a")]`,`LIST [xs =]\nPRINT [len(xs)]`]))};
     default:return{family,program:wrap(`SET [x = ${a} / ${c}]\nPRINT [x]`)};
   }
 }
@@ -402,7 +405,7 @@ async function hostExperiment(r,idx,dir){
   const kind=pick(r,["auth-valid","auth-tamper","auth-malformed","http-auth","http-held",
     "tls-https","tls-bad-options","account-login","account-wrong-password",
     "account-refresh-rotate","account-refresh-reuse","account-revoke","account-expired",
-    "db-crud","sql-select","sql-mutate","sql-reject","ui-escape","ui-attr",
+    "db-crud","sql-select","sql-mutate","sql-reject","ui-escape","ui-attr","ui-dangerous","http-method","account-case",
     "ml-linear","ml-logistic","ml-classifier","ml-tree","ml-forest","ml-mlp","ml-metrics","ml-invalid","app-real","worker-done","worker-invalid"]);
   const a=int(r,1,90),b=int(r,1,90),secret="inv-secret-"+idx;
   if(kind.startsWith("auth")){
@@ -424,6 +427,32 @@ async function hostExperiment(r,idx,dir){
     const claims=verifyAuthToken(bad,secret,{now:now+1000});
     return{family:kind,program:"verify malformed/tampered token",status:claims?"DONE":"FAIL",
       detail:{variant:variants.indexOf(bad),accepted:!!claims},agree:claims===null};}
+  if(kind==="http-method"){
+    const host=createHttpHost({routes:{"/answer":wrap(`PRINT [${a} + ${b}]`)}});
+    const port=await host.listen();
+    try{
+      const codes={};
+      for(const m of["GET","POST","PUT","DELETE","PATCH"]){
+        const res=await fetch(`http://127.0.0.1:${port}/answer`,{method:m});
+        codes[m]=res.status;await res.text();}
+      return{family:kind,program:"HTTP route method allowlist",status:"DONE",
+        detail:{codes,minimal:"one DELETE request"},
+        agree:codes.GET===200&&codes.POST===200&&codes.PUT===405&&
+          codes.DELETE===405&&codes.PATCH===405};
+    }finally{await host.close();}
+  }
+  if(kind==="account-case"){
+    const store=createAccountStore({secret});
+    const reg=store.register("Alice"+a,"password-"+a+"-x");
+    let dupThrew=false;
+    try{store.register("alice"+a,"password-"+a+"-x");}catch{dupThrew=true;}
+    const login=store.login("ALICE"+a,"password-"+a+"-x");
+    return{family:kind,program:"account username case policy",status:"DONE",
+      detail:{subject:reg.subject,loginSubject:login.subject,dupThrew,
+        minimal:"register Alice, register alice, login ALICE"},
+      agree:dupThrew&&reg.subject===("alice"+a)&&login.subject===reg.subject&&
+        store.verifyAccess(login.accessToken)?.sub===reg.subject};
+  }
   if(kind.startsWith("http")){
     let called=0;
     const prog=kind==="http-held"
@@ -564,6 +593,18 @@ async function hostExperiment(r,idx,dir){
       return{family:kind,program:"renderUi hostile text/attr value",status:"DONE",
         detail:{html},agree:!html.includes("<script>")&&html.includes("&lt;script&gt;")&&
           !html.includes(`id="x"${a}"`)};}
+    if(kind==="ui-dangerous"){
+      const cases=[
+        renderUi({tag:"script",text:"alert("+a+")"}),
+        renderUi({tag:"iframe",attrs:{srcdoc:"<script>alert("+a+")</script>"},text:""}),
+        renderUi({tag:"a",attrs:{href:"javascript:alert("+a+")"},text:"x"}),
+        renderUi({tag:"a",attrs:{href:" JaVaScRiPt:alert("+a+")"},text:"x"}),
+        renderUi({tag:"img",attrs:{src:"data:text/html,<script>alert("+a+")</script>"}}),
+        renderUi({tag:"a",attrs:{href:"https://example.com/"+a},text:"ok"})];
+      const bad=cases.slice(0,5).some(h=>/<script|<iframe|javascript:|data:text\/html|srcdoc=/i.test(h));
+      return{family:kind,program:"renderUi dangerous tag/url",status:"DONE",
+        detail:{cases,minimal:"one script tag / javascript: href"},
+        agree:!bad&&cases[5].includes('href="https://example.com/'+a+'"')};}
     const attr=pick(r,["x onload","x onclick","x href","x style","x formaction"]);
     const html=renderUi({tag:"div",attrs:{[attr]:"evil"+a},text:"hi"});
     const injected=new RegExp(`\\s${attr.split(" ")[1]}=`).test(html);
@@ -733,7 +774,9 @@ async function liveMcpExperiment(r,idx,ctx){
       return{family:kind,program:"live MCP tools/list",status:"DONE",
         detail:{names,init:c.init,minimal:"tools/list"},
         agree:JSON.stringify(names)===JSON.stringify(["validate_program","narrate_program","add_numbers","echo"])&&
-          tools.every(t=>t.inputSchema?.type==="object")};}
+          tools.every(t=>t.inputSchema?.type==="object")&&
+          c.init?.serverInfo?.name==="jerusalem-language"&&
+          /^\d+\.\d+\.\d+$/.test(c.init?.serverInfo?.version||"")};}
     if(kind==="live-echo-unicode"){
       const text=`héllo-${a}-✓`;
       const res=await c.callTool("echo",{text});
@@ -804,7 +847,7 @@ async function browserExperiment(r,idx){
     "browser-record","browser-module","browser-string","browser-scope-fn",
     "browser-scope-loop","browser-deep-recursion","browser-invalid",
     "browser-host-line","browser-host-global","browser-proto",
-    "browser-return-top","browser-type-invalid","browser-step-cap","browser-verify"]);
+    "browser-return-top","browser-type-invalid","browser-step-cap","browser-verify","browser-capture","browser-spacing"]);
   const a=int(r,1,90),b=int(r,1,90),c=int(r,2,12);
   let body,expect="parity";
   switch(kind){
@@ -837,9 +880,11 @@ async function browserExperiment(r,idx){
     case "browser-return-top":body=`PRINT [${a}]\nRETURN [${b}]\nPRINT [${c}]`;
       expect="browser-throws";break;
     case "browser-type-invalid":body=pick(r,[`LIST [xs = "a${a}", "b"]\nPRINT [sum(xs)]`,
-      `PRINT [len(${a})]`,`PRINT [get(${a}, 0)]`]);break;
+      `PRINT [len(${a})]`,`PRINT [get(${a}, 0)]`,`PRINT [len("s${a}")]`]);break;
     case "browser-step-cap":body=`SET [x = 0]\nLOOP [while true]\nSET [x = x + 1]\nEND\nPRINT [x]`;
       expect="browser-throws";break;
+    case "browser-capture":body=`FN [outer n]\nSET [x = n + ${c}]\nFN [inner]\nRETURN [x]\nEND\nWHEN [n > 0]\nPRINT [outer(n - 1)]\nEND\nRETURN [inner()]\nEND\nPRINT [outer(${int(r,1,4)})]`;break;
+    case "browser-spacing":body=pick(r,[`LIST [xs=${a},${b}]\nPRINT [sum(xs)]`,`SET [x=${a}]\nPRINT [x+${c}]`]);break;
     default:body=`SET [x = ${a} + ${b}]\nVERIFY [x == ${a+b}]\nPRINT [x]`;break;
   }
   const program=wrap(body);

@@ -89,22 +89,40 @@ RETURN [""]
 END
 RETURN [trim(substr(line, a + 1, b))]
 END
+FN [eq_at frame]
+SET [i = 0]
+LOOP [while i < tlen(frame)]
+SET [c = codeat(frame, i)]
+WHEN [c == 61]
+SET [prev = 0]
+WHEN [i > 0]
+SET [prev = codeat(frame, i - 1)]
+END
+SET [next = 0]
+WHEN [i + 1 < tlen(frame)]
+SET [next = codeat(frame, i + 1)]
+END
+WHEN [prev != 33 && prev != 60 && prev != 62 && prev != 61 && next != 61]
+RETURN [i]
+END
+END
+SET [i = i + 1]
+END
+RETURN [-1]
+END
 FN [before_eq frame]
-SET [eq = indexof(frame, " = ")]
+SET [eq = eq_at(frame)]
 WHEN [eq >= 0]
 RETURN [trim(substr(frame, 0, eq))]
-END
-WHEN [ends(frame, "=")]
-RETURN [trim(substr(frame, 0, tlen(frame) - 1))]
 END
 RETURN [trim(frame)]
 END
 FN [after_eq frame]
-SET [eq = indexof(frame, " = ")]
+SET [eq = eq_at(frame)]
 WHEN [eq < 0]
 RETURN [""]
 END
-RETURN [substr(frame, eq + 3, tlen(frame))]
+RETURN [substr(frame, eq + 1, tlen(frame))]
 END
 FN [push_at xs n v]
 WHEN [n < len(xs)]
@@ -120,10 +138,10 @@ SET [q = chr(34)]
 SET [lb = chr(91)]
 SET [rb = chr(93)]
 PUSH [out, "const __out = new Array();"]
-PUSH [out, "function get(a, i) { if (i < 0 || i >= a.length) { throw new Error(" + q + "index out of bounds" + q + "); } return a.at(i); }"]
-PUSH [out, "function __setat(a, i, v) { if (i < 0 || i >= a.length) { throw new Error(" + q + "index out of bounds" + q + "); } a" + lb + "i" + rb + " = v; }"]
-PUSH [out, "function len(a) { return a.length; }"]
-PUSH [out, "function sum(a) { return a.reduce(function (x, y) { return x + Number(y); }, 0); }"]
+PUSH [out, "function get(a, i) { if (!Array.isArray(a)) { throw new Error(" + q + "get needs a list" + q + "); } if (i < 0 || i >= a.length) { throw new Error(" + q + "index out of bounds" + q + "); } return a.at(i); }"]
+PUSH [out, "function __setat(a, i, v) { if (!Array.isArray(a)) { throw new Error(" + q + "SETAT needs a list" + q + "); } if (i < 0 || i >= a.length) { throw new Error(" + q + "index out of bounds" + q + "); } a" + lb + "i" + rb + " = v; }"]
+PUSH [out, "function len(a) { if (!Array.isArray(a)) { throw new Error(" + q + "len needs a list" + q + "); } return a.length; }"]
+PUSH [out, "function sum(a) { if (!Array.isArray(a)) { throw new Error(" + q + "sum needs a list" + q + "); } return a.reduce(function (x, y) { return x + Number(y); }, 0); }"]
 PUSH [out, "function getf(o, f) { if (!Object.prototype.hasOwnProperty.call(o, f)) { throw new Error(" + q + "no field" + q + "); } return Reflect.get(o, f); }"]
 PUSH [out, "function abs(x) { return Math.abs(Number(x)); }"]
 PUSH [out, "function min(a, b) { return Math.min(Number(a), Number(b)); }"]
@@ -214,7 +232,7 @@ PUSH [out, "__setat(" + get(parts, 0) + ", " + expr_js(get(parts, 1)) + ", " + e
 SET [handled = 1]
 END
 WHEN [head == "RECORD"]
-SET [rname = get(split(before_eq(frame), " : "), 0)]
+SET [rname = trim(get(split(before_eq(frame), ":"), 0))]
 SET [items = after_eq(frame)]
 WHEN [tlen(trim(items)) == 0]
 PUSH [out, "var " + rname + " = {};"]

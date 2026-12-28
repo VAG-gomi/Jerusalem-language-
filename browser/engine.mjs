@@ -145,6 +145,40 @@ export function runJerusalem(source) {
   // B-06: Number() coercion like the interpreter; strings sum to NaN.
   global.define("sum", a => { if (!Array.isArray(a)) throw new Error("sum of non-list"); return a.reduce((x, y) => x + Number(y), 0); });
   global.define("getf", (r, f) => fieldOf(r, f));
+  // Standard builtins, mirroring src/builtins.mjs exactly (browser has
+  // no Node imports, so the table is duplicated; parity tests pin it).
+  const builtins = {
+    abs: x => Math.abs(Number(x)),
+    min: (a, b) => Math.min(Number(a), Number(b)),
+    max: (a, b) => Math.max(Number(a), Number(b)),
+    sqrt: x => { if (Number(x) < 0) throw new Error("sqrt of negative"); return Math.sqrt(Number(x)); },
+    floor: x => Math.floor(Number(x)),
+    ceil: x => Math.ceil(Number(x)),
+    round: x => Math.round(Number(x)),
+    pow: (a, b) => Math.pow(Number(a), Number(b)),
+    upper: s => String(s).toUpperCase(),
+    lower: s => String(s).toLowerCase(),
+    trim: s => String(s).trim(),
+    tlen: s => String(s).length,
+    contains: (s, part) => String(s).includes(String(part)),
+    starts: (s, part) => String(s).startsWith(String(part)),
+    ends: (s, part) => String(s).endsWith(String(part)),
+    split: (s, sep) => String(s).split(String(sep)),
+    join: (list, sep) => list.map(String).join(String(sep)),
+    reverse: list => [...list].reverse(),
+    sort: list => [...list].sort((a, b) => Number(a) - Number(b)),
+    avg: list => list.reduce((a, x) => a + Number(x), 0) / list.length,
+    maxlist: list => Math.max(...list.map(Number)),
+    minlist: list => Math.min(...list.map(Number)),
+    tojson: x => JSON.stringify(x),
+    fromjson: s => JSON.parse(String(s)),
+    substr: (s, a, b) => String(s).slice(a, b),
+    indexof: (s, part) => String(s).indexOf(String(part)),
+    charat: (s, i) => String(s).charAt(i),
+    chr: n => String.fromCharCode(n),
+    codeat: (s, i) => String(s).charCodeAt(i),
+  };
+  for (const [name, fn] of Object.entries(builtins)) global.define(name, fn);
 
   // matching END / ELSE for block starting at index i
   function block(i) {

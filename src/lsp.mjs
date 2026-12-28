@@ -10,6 +10,8 @@ export function diagnostics(text){
     line:w.line||null,message:w.message}));
 }
 export function completions(prefix=""){
+  if(typeof prefix!=="string")
+    throw new TypeError("completions prefix must be a string");
   const heads=["ASL","GOAL","PLAN","ACT","ASK","HOLD","LINK","VERIFY",
   "REPORT","REMEMBER","DELEGATE","STOP","CONTEXT","TARGET","PREDICT",
   "ENERGY","ROLLOUT","COST","SET","WHEN","ELSE","LOOP","END","FN",
