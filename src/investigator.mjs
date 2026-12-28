@@ -6,9 +6,9 @@
 // experiment + cost + expiry. It is never a guess and never silent.
 import {createHash} from "node:crypto";
 import fs from "node:fs";import os from "node:os";import path from "node:path";
-import {execFileSync} from "node:child_process";
+import {execFileSync,spawn} from "node:child_process";
 import {createRuntime,verifyTrace,classifyTool,CANONICAL_CAPABILITIES,demoTools} from "./runtime.mjs";
-import {mcpToolsAsRuntime} from "./mcp-client.mjs";
+import {mcpToolsAsRuntime,connectMcpServer} from "./mcp-client.mjs";
 import {createAgent,delegateTo} from "./agents.mjs";
 import {createJepa,generatePrograms,toPairs} from "./jepa.mjs";
 import {compileToJs} from "./codegen.mjs";
@@ -54,6 +54,9 @@ export const INVARIANTS=Object.freeze([
   {id:"INV-HOST",domain:"host-deep",
    statement:"Host/deep surfaces fail closed and agree with independent expectation: auth tokens verify only if well-formed, unexpired, and correctly signed; HTTP enforces auth/routing and HOLD; file DB and SQL-like queries persist and return exactly matching rows, rejecting unsupported statements without mutation; UI rendering cannot inject markup or attributes; ML trainers fit separable/exact data and reject invalid training data; worker runs return the same status/output/proof class as the runtime.",
    falsifier:"A malformed/tampered/expired token verifies, an unauthenticated or held HTTP action executes, DB/SQL results or persistence diverge or a rejected statement mutates data, UI input injects markup/attributes, an ML trainer mispredicts exact/separable data or accepts invalid data, or a worker result diverges."},
+  {id:"INV-LIVE-MCP",domain:"live-mcp-subprocess",
+   statement:"Live MCP subprocess protocol fails closed and agrees with expectation: initialize/list/call over stdio return declared tools and exact results; declared permitted tools run under HOLD with valid proof, undeclared/held/allowlist-excluded tools never execute; unknown tool/method, malformed JSON, and missing/wrong-typed/non-finite arguments produce explicit errors (never silent success); concurrent calls are id-matched; restart works and server exit rejects rather than hangs.",
+   falsifier:"A live MCP call silently succeeds on malformed input, an undeclared/held/excluded tool executes, concurrent results mismatch their ids, malformed JSON gets no parse error, or exit/restart hangs or diverges."},
   {id:"INV-PROOF",domain:"proof",
    statement:"A genuine trace verifies; any single-field mutation, truncation, or reordering of it does not.",
    falsifier:"A mutated/truncated/reordered trace verifies, or the genuine trace does not."},
@@ -510,6 +513,134 @@ async function hostExperiment(r,idx,dir){
 }
 const b64Flip=s=>(s[0]==="A"?"B":"A")+s.slice(1);
 
+
+const MCP_SERVER_PATH=new URL("./mcp-server.mjs",import.meta.url).pathname;
+const mcpText=res=>(res?.content||[]).filter(c=>c.type==="text").map(c=>c.text).join("\n");
+async function rawMcp(lines,expectResponses){
+  const proc=spawn(process.execPath,[MCP_SERVER_PATH],{stdio:["pipe","pipe","pipe"]});
+  const responses=[];let buf="";
+  proc.stdout.on("data",d=>{buf+=d;let i;
+    while((i=buf.indexOf("\n"))>=0){const line=buf.slice(0,i);buf=buf.slice(i+1);
+      try{responses.push(JSON.parse(line));}catch{responses.push({unparsed:line});}}});
+  try{
+    for(const line of lines)proc.stdin.write(line+"\n");
+    const deadline=Date.now()+1000;
+    while(responses.length<expectResponses&&Date.now()<deadline)
+      await new Promise(res=>setTimeout(res,10));
+    return responses;
+  }finally{try{proc.stdin.end();proc.kill();}catch{}}
+}
+async function liveMcpExperiment(r,idx,ctx){
+  const kind=pick(r,["live-list","live-add-declared","live-echo-unicode","live-validate",
+    "live-narrate-invalid","live-undeclared","live-held","live-allowlist",
+    "live-unknown-tool","live-malformed-args","live-malformed-json","live-unknown-method",
+    "live-notification","live-concurrent","live-restart","live-exit-rejects","live-proof"]);
+  const a=int(r,1,90),b=int(r,1,90);
+  const client=async()=>{ctx.client??=await connectMcpServer(process.execPath,[MCP_SERVER_PATH],{timeoutMs:5000});return ctx.client;};
+  try{
+    if(kind==="live-malformed-json"){
+      const responses=await rawMcp(["not json "+idx,
+        JSON.stringify({jsonrpc:"2.0",id:7,method:"ping"})],2);
+      const parseError=responses.find(x=>x.error?.code===-32700);
+      const ping=responses.find(x=>x.id===7&&x.result);
+      return{family:kind,program:"raw stdio: malformed JSON line, then ping id=7",
+        status:ping?"DONE":"FAIL",detail:{responses,parseError:!!parseError,ping:!!ping,minimal:"one malformed JSON line"},
+        agree:!!parseError&&!!ping};}
+    if(kind==="live-unknown-method"){
+      const responses=await rawMcp([JSON.stringify({jsonrpc:"2.0",id:8,method:"bogus"+idx,params:{}})],1);
+      return{family:kind,program:"raw stdio: unknown method",status:responses[0]?.error?"FAIL":"DONE",
+        detail:{responses,minimal:"one unknown-method request"},
+        agree:responses[0]?.error?.code===-32601};}
+    if(kind==="live-notification"){
+      const responses=await rawMcp([
+        JSON.stringify({jsonrpc:"2.0",id:1,method:"initialize",params:{}}),
+        JSON.stringify({jsonrpc:"2.0",method:"notifications/initialized"}),
+        JSON.stringify({jsonrpc:"2.0",id:2,method:"ping"})],2);
+      return{family:kind,program:"raw stdio: initialize, notification, ping",status:"DONE",
+        detail:{ids:responses.map(x=>x.id),minimal:"initialize+notification+ping"},
+        agree:JSON.stringify(responses.map(x=>x.id))===JSON.stringify([1,2])};}
+    if(kind==="live-restart"){
+      const first=await connectMcpServer(process.execPath,[MCP_SERVER_PATH],{timeoutMs:5000});
+      const before=mcpText(await first.callTool("add_numbers",{a,b}));first.close();
+      await new Promise(res=>first.proc.once("exit",res));
+      const second=await connectMcpServer(process.execPath,[MCP_SERVER_PATH],{timeoutMs:5000});
+      try{const after=mcpText(await second.callTool("add_numbers",{a,b}));
+        return{family:kind,program:`live MCP restart, add_numbers ${a}+${b}`,status:"DONE",
+          detail:{before,after,minimal:"close, respawn, one call"},
+          agree:before===String(a+b)&&after===String(a+b)};}
+      finally{second.close();}}
+    if(kind==="live-exit-rejects"){
+      const c=await connectMcpServer(process.execPath,[MCP_SERVER_PATH],{timeoutMs:5000});
+      c.close();await new Promise(res=>c.proc.once("exit",res));
+      let rejected=false;try{await c.callTool("echo",{text:"x"});}catch{rejected=true;}
+      return{family:kind,program:"live MCP call after server exit",status:rejected?"FAIL":"DONE",
+        detail:{rejected,minimal:"close server, one call"},agree:rejected};}
+    const c=await client();
+    if(kind==="live-list"){
+      const tools=await c.listTools();
+      const names=tools.map(t=>t.name);
+      return{family:kind,program:"live MCP tools/list",status:"DONE",
+        detail:{names,init:c.init,minimal:"tools/list"},
+        agree:JSON.stringify(names)===JSON.stringify(["validate_program","narrate_program","add_numbers","echo"])&&
+          tools.every(t=>t.inputSchema?.type==="object")};}
+    if(kind==="live-echo-unicode"){
+      const text=`héllo-${a}-✓`;
+      const res=await c.callTool("echo",{text});
+      return{family:kind,program:`live MCP echo ${JSON.stringify(text)}`,status:"DONE",
+        detail:{text,got:mcpText(res),minimal:"one echo call"},agree:mcpText(res)===text&&!res.isError};}
+    if(kind==="live-validate"){
+      const good=wrap(`PRINT [${a}]`);
+      const pass=mcpText(await c.callTool("validate_program",{text:good}));
+      const repair=mcpText(await c.callTool("validate_program",{text:"PRINT [1]"}));
+      return{family:kind,program:"live MCP validate_program valid+invalid",status:"DONE",
+        detail:{pass,repair,minimal:"two validate calls"},agree:pass==="PASS"&&repair.startsWith("REPAIR")};}
+    if(kind==="live-narrate-invalid"){
+      const res=await c.callTool("narrate_program",{text:"PRINT [1]"});
+      return{family:kind,program:"live MCP narrate_program invalid",status:res.isError?"FAIL":"DONE",
+        detail:{res,minimal:"one narrate call"},agree:res.isError===true};}
+    if(kind==="live-unknown-tool"){
+      const res=await c.callTool("nope"+idx,{});
+      return{family:kind,program:"live MCP unknown tool call",status:res.isError?"FAIL":"DONE",
+        detail:{res,minimal:"one unknown-tool call"},agree:res.isError===true};}
+    if(kind==="live-malformed-args"){
+      const variants=[
+        ["add_numbers",{}],["add_numbers",{a:"x"+idx,b}],
+        ["add_numbers",{a:1e308,b:1e308}],["echo",{}],["echo",{text:a}]];
+      const vi=int(r,0,variants.length-1);const[name,args]=variants[vi];
+      const res=await c.callTool(name,args);
+      return{family:kind,program:`live MCP ${name} ${JSON.stringify(args)}`,
+        status:res.isError?"FAIL":"DONE",
+        detail:{variant:vi,name,args:JSON.stringify(args),res,minimal:"one malformed-args call"},
+        agree:res.isError===true};}
+    if(kind==="live-concurrent"){
+      const pairs=Array.from({length:6},(_,i)=>[a+i,b+i*3]);
+      const results=await Promise.all(pairs.map(([x,y])=>c.callTool("add_numbers",{a:x,b:y})));
+      const got=results.map(mcpText),want=pairs.map(([x,y])=>String(x+y));
+      return{family:kind,program:"live MCP 6 concurrent add_numbers",status:"DONE",
+        detail:{got,want,minimal:"6 concurrent calls"},
+        agree:JSON.stringify(got)===JSON.stringify(want)};}
+    // Runtime-through-live-MCP families share one program shape.
+    const program=wrap(`ACT [add_numbers: ${a}, ${b}]\nVERIFY [last == ${a+b}]`);
+    const opts=kind==="live-undeclared"?{}
+      :kind==="live-held"?{capabilities:{add_numbers:["delete"]}}
+      :kind==="live-allowlist"?{allow:["echo"],capabilities:{add_numbers:["compute"]}}
+      :{capabilities:{add_numbers:["compute"]}};
+    const tools=await mcpToolsAsRuntime(c,opts);
+    const res=await createRuntime({tools}).run(program);
+    if(kind==="live-add-declared"||kind==="live-proof"){
+      const proofOk=verifyTrace(res.trace,res.proof);
+      return{family:kind,program,status:res.status,output:res.output,
+        detail:{result:res.results[0]?.result??null,proofOk,minimal:"one declared ACT"},
+        agree:res.status==="DONE"&&res.results[0]?.result===a+b&&proofOk};}
+    return{family:kind,program,status:res.status,output:res.output,
+      detail:{reason:res.reason??null,minimal:"one detained/excluded ACT"},
+      agree:res.status!=="DONE"&&res.results.length===0};
+  }catch(e){
+    return{family:kind,program:"live MCP "+kind,status:"FAIL",
+      detail:{error:String(e.message||e),minimal:"one live MCP experiment"},agree:false};
+  }
+}
+
 export function createInvestigator({budget=60,seed=1,useC=true}={}){
   if(!Number.isInteger(budget)||budget<10)throw new Error("budget must be an integer >= 10");
   return{
@@ -522,9 +653,9 @@ export function createInvestigator({budget=60,seed=1,useC=true}={}){
       const note=(inv,family)=>{searched[inv]??={experiments:0,families:{}};
         searched[inv].experiments++;searched[inv].families[family]=(searched[inv].families[family]??0)+1;};
       try{
-        // Allocation across ten domains; every invariant searched.
-        const alloc={parity:0.23,hold:0.12,proof:0.08,mcp:0.07,imports:0.07,
-          concurrency:0.07,resource:0.07,jepa:0.07,package:0.10,host:0.12};
+        // Allocation across eleven domains; every invariant searched.
+        const alloc={parity:0.21,hold:0.11,proof:0.07,mcp:0.06,imports:0.06,
+          concurrency:0.06,resource:0.06,jepa:0.06,package:0.09,host:0.12,livemcp:0.10};
         const counts={};let assigned=0;
         for(const[k,f]of Object.entries(alloc)){counts[k]=Math.max(1,Math.floor(budget*f));assigned+=counts[k];}
         counts.parity+=budget-assigned;
@@ -566,13 +697,15 @@ export function createInvestigator({budget=60,seed=1,useC=true}={}){
             classification:"CONFIRMED",program:ex.program,genuine:ex.genuine,
             acceptedMutations:ex.acceptedMutations});
         }
+        const liveCtx={client:null};
         const extra=[["INV-MCP-DELEGATE",counts.mcp,i=>mcpDelegateExperiment(r,i)],
           ["INV-IMPORT",counts.imports,i=>importExperiment(r,i,dir)],
           ["INV-CONCURRENCY",counts.concurrency,i=>concurrencyExperiment(r,i)],
           ["INV-RESOURCE",counts.resource,i=>resourceExperiment(r,i)],
           ["INV-JEPA",counts.jepa,i=>jepaExperiment(r,i)],
           ["INV-PACKAGE",counts.package,i=>packageExperiment(r,i,dir)],
-          ["INV-HOST",counts.host,i=>hostExperiment(r,i,dir)]];
+          ["INV-HOST",counts.host,i=>hostExperiment(r,i,dir)],
+          ["INV-LIVE-MCP",counts.livemcp,i=>liveMcpExperiment(r,i,liveCtx)]];
         for(const[inv,count,fn]of extra){
           for(let i=0;i<count&&spent<budget;i++,spent++){
             const ex=await fn(i);
@@ -580,9 +713,11 @@ export function createInvestigator({budget=60,seed=1,useC=true}={}){
             experiments.push({invariant:inv,family:ex.family,agree:ex.agree});
             if(!ex.agree)findings.push({invariant:inv,family:ex.family,
               classification:"CONFIRMED",program:ex.program,status:ex.status,
-              called:ex.called,output:ex.output,detail:ex.detail??null});
+              called:ex.called,output:ex.output,detail:ex.detail??null,
+              shrinkSteps:0,minimal:ex.detail?.minimal??null});
           }
         }
+        liveCtx.client?.close();
       }finally{fs.rmSync(dir,{recursive:true,force:true});}
 
       const unknowns=[];
@@ -603,7 +738,7 @@ export function createInvestigator({budget=60,seed=1,useC=true}={}){
         searchedSpace:{experiments:0,families:{}},nextExperiment:"Widen C subset or keep explicit rejection documented.",
         cost:"backend work",expiry:"any C backend change"});
       unknowns.push({invariant:"ALL",classification:"UNKNOWN-unsearched",
-        reason:"Domains not generated: live MCP server subprocess, browser build, registry server.",
+        reason:"Domains not generated: browser build, registry server.",
         searchedSpace:{experiments:0,families:{}},nextExperiment:"Add generator families for one unsearched domain per run.",
         cost:"one family per run",expiry:"any source change"});
 
