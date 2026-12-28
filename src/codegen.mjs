@@ -3,6 +3,7 @@ import {parseExpr} from "./expr.mjs";
 import fs from "node:fs";import path from "node:path";
 import {BUILTINS,BUILTIN_JS} from "./builtins.mjs";
 import {fileURLToPath} from "node:url";
+const stdCache=new Map();
 const STD_DIR=path.join(path.dirname(fileURLToPath(import.meta.url)),"..","std");
 // Jerusalem -> native JS codegen for the programming core.
 // Reference interpreter stays truth; codegen must match it identically.
@@ -44,7 +45,7 @@ export function compileToJs(text,{maxSteps=10000000,importDir=null}={}){
         if(fs.existsSync(stdFile))file=stdFile;
         else throw new Error(`import not found ${m[1]}`);
       }
-      const imported=fs.readFileSync(file,"utf8");
+      let imported=stdCache.get(file);if(!imported){imported=fs.readFileSync(file,"utf8");stdCache.set(file,imported);}
       {let depth=0;
        for(const line of imported.split(/\r?\n/)){
          const hm=line.trim().match(/^([A-Z]+)/); if(!hm)continue;
