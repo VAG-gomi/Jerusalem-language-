@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.38.0 — 2026-12-28
+
+Fast card-bars 10, tools CLI help/doctor, library 106 std + Eve-inspired samples, std import cache, deepened money/delivery/discount. Safe 9, library 8, tools 9, production 1 UNKNOWN, unique 9.
+
+
 ## v0.37.0 — 2026-12-28
 Five-score work: runAuto fast route, Eve-inspired reactive facts, doctor tools, real-work std money/cart/report/order/inventory (104 modules), safety suite. Tests 105/105. Production users UNKNOWN.
 
