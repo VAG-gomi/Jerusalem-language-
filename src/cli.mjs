@@ -16,6 +16,7 @@ const USAGE="jerusalem [--run] <program-file> [--import-dir <dir>]\n"+
   "learn: jerusalem --tutorials | --examples\n"+
   "tools: format lint debug lsp completions explain (library API)\n"+
   "doctor: jerusalem --doctor <program-file>\n"+
+  "council: jerusalem --council [budget] [seed]\n"+
   "example: jerusalem --run examples/first-user.jerusalem";
 const args=process.argv.slice(2);
 const usageError=message=>{
@@ -41,6 +42,29 @@ if(args[0]==="init"){
     for(const f of r.files)console.log(" ",f);
     console.log("NEXT:",r.next);
   }catch(e){console.error(`error: ${e.message}`);process.exit(2);}
+  process.exit(0);
+}
+if(args[0]==="--council"){
+  const budget=args[1]===undefined?170:Number(args[1]);
+  const seed=args[2]===undefined?1:Number(args[2]);
+  if(args.length>3||!Number.isInteger(budget)||budget<10||!Number.isFinite(seed))
+    usageError("usage: jerusalem --council [budget>=10] [seed]");
+  const {councilHunt}=await import("./council.mjs");
+  let r;
+  try{r=await councilHunt({budget,seed,rounds:17,useNative:false});}
+  catch(e){console.error(`error: ${e.message}`);process.exit(2);}
+  console.log("COUNCIL:",r.headline??"no claims","verdict",r.verdict,"ownerEye",r.ownerEye);
+  if(r.controls)console.log("CONTROLS: bad",r.controls.badCaught+"/"+r.controls.badTotal,
+    "good",r.controls.goodCleared+"/"+r.controls.goodTotal);
+  if(r.resolution)console.log("RESOLUTION:",r.resolution.mode,"attempts",r.resolution.attempts.length,
+    "experiments",r.resolution.totalExperiments,"resolved",r.resolution.resolved);
+  if(r.funnel)console.log("FUNNEL:",JSON.stringify(r.funnel));
+  for(const u of r.resolution?.remainingUnknowns??[])
+    console.log("UNKNOWN:",u.classification,u.action);
+  console.log("BOUND:",r.autonomyBound);
+  console.log("EVIDENCE:",r.evidenceHash);
+  // Exit 0 means the hunt completed; the verdict line is the result
+  // (UNKNOWN is a completed hunt, not a crash). Usage errors exit 2.
   process.exit(0);
 }
 if(args[0]==="--tutorials"||args[0]==="--examples"){

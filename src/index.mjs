@@ -35,3 +35,4 @@ export {createShopApp,shopTrainingData} from "./app.mjs";
 export {initProject,buildNativeFile,ECOSYSTEM} from "./ecosystem.mjs";
 export {buildNativeRuntime,buildNativeProgram,compileNativeRuntimeSource,buildNativeCompiler,compileNativeCompilerSource,NATIVE_RUNTIME,NATIVE_RUNTIME_C} from "./native.mjs";
 export {compileWithSelfhost,runWithSelfhost,runCompiledJs,bootstrapSelfhost,loadSelfCompiler,selfCompilerProgram,frozenCorpusHash,SELFHOST_SUBSET,FROZEN_CORPUS,FROZEN_CORPUS_SHA256} from "./selfhost.mjs";
+export {COUNCIL_ORGANS,createCouncilAutonomy,councilHunt,adjudicateClaims,runCouncilControls,resolveUnknownPlan,councilHash} from "./council.mjs";

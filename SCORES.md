@@ -1,10 +1,11 @@
-# Scores — current v0.49.0 (2026-12-28)
+# Scores — current v0.50.0 (2026-12-28)
 Safe 9/10, Fast 10/10 card-bars, Library 8/10, Tools 9/10,
 Production 1/10 UNKNOWN, Unique 9/10 — total 46/60.
-Tests 332/332 (+4 v0.49 strong-autonomy synthesis over 328; +8 v0.48 complete Jerusalem-written compiler/native compiler bootstrap over 320; +8 v0.47 native runtime over 312: own C executable no Node, proof parity with JS, standalone embedded imports, HOLD file tools; reproduce: node bench-native.mjs; +6 v0.46 ecosystem over 306 cold/warm, +6 v0.45 speed engine over HEAD 295: native-batch compute, parallel worker pool, cache/predict; reproduce: node bench-speed-v045.mjs) — prior 277/277 (TLS/accounts + deep ML/app + full self-host bootstrap parity + autonomous invariant selection + Council bug-hunt repairs), std 110, investigator 13 domains searched,
+Tests 342/342 (+10 v0.50 council autonomy organs + UNKNOWN resolve over 332; +4 v0.49 strong-autonomy synthesis over 328; +8 v0.48 complete Jerusalem-written compiler/native compiler bootstrap over 320; +8 v0.47 native runtime over 312: own C executable no Node, proof parity with JS, standalone embedded imports, HOLD file tools; reproduce: node bench-native.mjs; +6 v0.46 ecosystem over 306 cold/warm, +6 v0.45 speed engine over HEAD 295: native-batch compute, parallel worker pool, cache/predict; reproduce: node bench-speed-v045.mjs) — prior 277/277 (TLS/accounts + deep ML/app + full self-host bootstrap parity + autonomous invariant selection + Council bug-hunt repairs), std 110, investigator 13 domains searched,
 H/L/B/R repairs rerun 2,880 experiments each, 0 findings in searched space.
-Strong autonomy UNKNOWN, outside users UNKNOWN. Council/Runtime is an
-external Muse council, not shipped in this repo/npm package.
+Strong autonomy UNKNOWN, outside users UNKNOWN. Council autonomy
+organs ship in this repo/npm (v0.50, src/council.mjs); the external
+67-agent Muse Council/Runtime ranking remains external, not shipped.
 
 ## History (older lines, superseded above)
 # Scores examiner 2026-12-28

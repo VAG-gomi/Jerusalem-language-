@@ -1922,3 +1922,21 @@ export function createStrongAutonomousInvestigator(opts={}){
 export function investigateStrongly(opts){
   return createStrongAutonomousInvestigator(opts).run();
 }
+
+// Reproducer entry: re-run one synthesized-invariant finding clean
+// (same relation experiment, shrunk program as override), so a
+// separate organ can verify a Finder claim instead of trusting it.
+export async function reproduceInvariantFinding(finding){
+  const inv=synthesizeInvariants({seed:1})
+    .find(i=>i.id===finding?.invariant);
+  if(!inv||typeof finding?.program!=="string")
+    return{reproduced:false,reason:"unknown invariant or missing program"};
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),"jerusalem-repro-"));
+  try{
+    const ctx={dir,useNative:inv.relation==="native-parity",nativeBin:null};
+    const a=await synthExperiment(inv,rng(7),ctx,finding.program);
+    const b=await synthExperiment(inv,rng(7),ctx,finding.program);
+    return{reproduced:!a.agree&&!b.agree&&!a.vacuous&&!b.vacuous,
+      detail:a.detail};
+  }finally{fs.rmSync(dir,{recursive:true,force:true});}
+}

@@ -1,5 +1,31 @@
 # Changelog
 
+## v0.50.0 — 2026-12-28
+Council autonomy organs: the M.S.L Council skill seats become
+deterministic machine organs inside Jerusalem (src/council.mjs):
+chair (card/caps/gates, no vote), modder, agi-way (visible
+baseline first), ebi (evidence veto), ledger-safety (safety veto),
+tools-unknown, finder (strong-autonomy loop, steering rejected),
+reproducer (evidence-hash recompute), refuter (kills duplicate /
+vacuous / intended / artefact / finder==judge claims),
+seed-keeper (known-bad/known-good controls every hunt, executed
+known behaviour labelled simulation; failure discards the count),
+owner-eye-advocate (packet, UNJUDGED). REAL/EDGE/THEORETICAL gate:
+THEORETICAL never counts, severity only after REAL/EDGE, funnel
+claimed->deduped->reproduced->confirmed->fixed(0)->reverified(0):
+organs propose fixes, owner rules, no self-adopt/bar-move/eye-spend.
+UNKNOWN resolve mode: while verdict is UNKNOWN and the frozen
+resolve cap remains, organs execute the cheapest next experiment
+themselves (double budget, fresh seed, re-rank; default 2 resolve
+rounds, total cap disclosed in the card); remaining UNKNOWNs each
+carry a resolution action (run-search / widen-search /
+cannot-resolve-inside / permanent-bound / classify-first), never
+resolved by guessing. CLI: jerusalem --council [budget] [seed];
+export ./council. Bounds: relation algebra, generators and organ
+rules human-designed; controls are simulation, not blind
+planted-code seeds; strong autonomous discovery, production,
+outside user, jobs still UNKNOWN. Scores unchanged 46/60.
+
 ## v0.49.0 — 2026-12-28
 Strong-autonomy synthesis: the investigator loop now instantiates
 and ranks human-authored surface-relation invariant pairs.
