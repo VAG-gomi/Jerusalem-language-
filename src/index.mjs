@@ -11,7 +11,9 @@ export {proposeAndRun,programEnergy} from "./shell.mjs";
 export {compileToJs} from "./codegen.mjs";
 export {createIdentity,signProof,verifySignedProof} from "./proof.mjs";
 export {encodeBinary,decodeBinary} from "./binary.mjs";
-export {publishPackage,installPackage,listPackages} from "./pkg.mjs";
+export {publishPackage,installPackage,listPackages,
+  isValidPackageName,isValidPackageVersion,verifyPackageManifest,
+  assertPackageCannotAct} from "./pkg.mjs";
 export {formatProgram,lintProgram,createRepl} from "./tools.mjs";
 export {debugProgram} from "./tools.mjs";
 export {encodeCompact,decodeCompact,compactTokenCount} from "./compact.mjs";
