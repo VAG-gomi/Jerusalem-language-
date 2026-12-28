@@ -42,3 +42,18 @@ Goal and road: BIG_LANGUAGE_GOAL.md. Gates: BARS.md.
 
 ## Ecosystem
 Types checkTypes, async classified tools, std web/db/ui/ml, browser/index.mjs. See FFI.md bound.
+
+## 8. Classify your tools (breaking change)
+Plain-function tools are detained by default under HOLD. Classify:
+classifyTool(fn, ["compute"]) or {capabilities:["read"], run:fn}.
+Canonical labels only: compute/read/write/delete/spend/send/delegate/
+reveal. Empty/unknown labels detain. MCP tools declare capabilities too.
+
+## 9. Investigator, host, browser, registry
+Investigator runs seeded experiments in 13 domains and shrinks
+counterexamples; UNKNOWN means searched-no-counterexample, not proof.
+Host: examples/deep.mjs (auth, SQL-like DB, ML, interfaces).
+Browser: browser/index.mjs, interpreter parity in searched space.
+Registry: signed packages, untrusted remote, install verifies hash,
+signature, cannot-act. Council/Runtime is external Muse tooling,
+not shipped in this repo/npm.

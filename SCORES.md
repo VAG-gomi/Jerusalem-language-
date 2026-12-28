@@ -1,3 +1,12 @@
+# Scores — current v0.42.0 (2026-12-28)
+Safe 9/10, Fast 10/10 card-bars, Library 8/10, Tools 9/10,
+Production 1/10 UNKNOWN, Unique 9/10 — total 46/60.
+Tests 166/166, std 110, investigator 13 domains searched,
+H/L/B/R repairs rerun 2,880 experiments each, 0 findings in searched space.
+Strong autonomy UNKNOWN, outside users UNKNOWN. Council/Runtime is an
+external Muse council, not shipped in this repo/npm package.
+
+## History (older lines, superseded above)
 # Scores examiner 2026-12-28
 Correct/safe 8/10 tests121/121
 Fast 5/10 interpreter slow codegen helps
@@ -12,4 +21,3 @@ Score1 safety complete-as-code: safety suite 5/5 + five-scores 3/3. Remaining fo
 Plan managed: PLAN.md, doctor tools test pass, facts reactive. Scores honest unchanged pending outside users.
 Fast route default: runAuto codegen-first, runtime fallback. Tests pass.
 Library depth: std money/cart/report + order/inventory, real example grand300 change200.
-v0.42.0: tests 166/166, investigator 13 domains, Council 67 agents + Runtime mode, H/L/B/R repairs rerun 0 findings searched space. Scores unchanged honest: safe 9, fast 10 card-bars, library 8, tools 9, production 1 UNKNOWN, unique 9 (46/60). Autonomy strong UNKNOWN, outside users UNKNOWN.

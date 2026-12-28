@@ -113,4 +113,25 @@ Invalid program: verdict REPAIR with reason, executes nothing.
 Runtime failure: status FAIL with reason and trace, never crash.
 Error hints teach the fix. Formatter idempotent, linter warns.
 
+## 14. Investigator, host, browser, registry
+Investigator: seeded budgeted experiments over 13 domains (parity, HOLD,
+proof, MCP/delegate, import, concurrency, resource, JEPA, package,
+host/deep, live MCP, browser, registry); counterexamples shrunk and
+re-run; verdict CONFIRMED-FINDINGS or UNKNOWN-searched-no-counterexample.
+Families are human-designed; strong autonomous discovery is UNKNOWN.
+Host/deep: auth-token HTTP host under HOLD/proof, SQL-like file DB,
+UI rendering with escaping, ML linear/logistic/classifier, INTERFACE
+checker. Bounds: shared-secret bearer auth, no TLS/accounts; SQL subset
+no JOIN/transactions; ML numeric small models only.
+Browser: browser/index.mjs runs the programming core with interpreter
+parity in searched space; host lines fail closed; record access is
+own-property only.
+Registry: remote registry is untrusted; GET-only serving, complete
+packages only, symlink escape refused, fetch validates name/version,
+atomic writes, overwrite requires hash+signature verification, install
+re-checks hash, signature, and the cannot-act law, dependencies fetched
+recursively. First fetch is gated at install.
+Council/Runtime is an external Muse council used during development;
+it is not shipped in this repo or the npm package.
+
 Fate locked. No rerolls. ◆

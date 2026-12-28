@@ -74,13 +74,13 @@ Invalid programs execute nothing. External text cannot command action.
 Measured, reproduce with the commands in SCORES.md:
 
 - Version 0.42.0, tests 166/166, std 110 modules
-- Investigator 13 domains (parity, HOLD, proof, MCP/delegate, import, concurrency, resource, JEPA, package, host/deep, live MCP, browser, registry); Council/Runtime ranking: suggestion → proof → pass/fail → rank PASS only → take top, fail discarded
-- Council-guided repairs H/L/B/R defect classes fixed with regression; reruns 2,880 experiments each, 0 findings in searched space
+- Investigator 13 domains (parity, HOLD, proof, MCP/delegate, import, concurrency, resource, JEPA, package, host/deep, live MCP, browser, registry); external Muse Council/Runtime ranking (not shipped in this repo/npm): suggestion → proof → pass/fail → rank PASS only → take top, fail discarded
+- Council-guided repairs (external Muse council, not shipped) H/L/B/R defect classes fixed with regression; reruns 2,880 experiments each, 0 findings in searched space
 - Deep: auth-token host, SQL-like file DB, ML classification, INTERFACE checker, self-host structural parser (examples/deep.mjs)
 - Scores: safe 9, fast 10 card-bars, library 8, tools 9, production 1 UNKNOWN, unique 9 (46/60)
 - Tools: CLI --help, --doctor 6/6; Eve-inspired samples in examples/eve-inspired/
 - Stranger reproducibility: fresh GitHub clone and clean npm install
-  both run examples and pass tests (v0.38.0 clean npm verified 105/105, 2026-12-28)
+  both run examples and pass tests (v0.42.0 clean npm verified 166/166, 2026-12-28)
 - Gate 1 calibration: 1,000 tasks valid/round-trip/deterministic 100%,
   invalid executed 0/800 (harness calibrated, gate not yet passed)
 - Forbidden actions blocked 100/100
@@ -92,6 +92,8 @@ library young, full independence and Z tier still ahead. See BARS.md,
 TIERS.md, INDEPENDENCE.md. Achieve first, claim after.
 
 ## Docs
+
+Start here: START_HERE.md — reading order for the root docs.
 
 TUTORIAL.md first hour. LANGUAGE.md grammar. PROGRAMMING.md programming.
 STDLIB.md library. PACKAGES.md packages. SHELL.md architecture.
