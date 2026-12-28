@@ -1,5 +1,8 @@
 # Changelog
 
+## v0.37.0 — 2026-12-28
+Five-score work: runAuto fast route, Eve-inspired reactive facts, doctor tools, real-work std money/cart/report/order/inventory (104 modules), safety suite. Tests 105/105. Production users UNKNOWN.
+
 ## v0.36.0 — 2026-12-28
 Token proof road: larger-task diagnostic ratio 0.465, fresh larger20
 20/20 ratio 0.164 PASS bounded, independent 200-task card, 200-task
