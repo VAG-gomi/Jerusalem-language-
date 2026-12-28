@@ -17,6 +17,7 @@ import {publishPackage,installPackage,listPackages} from "./pkg.mjs";
 import {createHttpHost,createFileDb,renderUi,trainLinear,trainLogistic,
   trainClassifier,signAuthToken,verifyAuthToken,runInWorker} from "./host.mjs";
 import {createIdentity} from "./proof.mjs";
+import {runJerusalem} from "../browser/index.mjs";
 
 const sha=s=>createHash("sha256").update(s).digest("hex");
 const canonical=v=>JSON.stringify(v,(k,x)=>x&&typeof x==="object"&&!Array.isArray(x)
@@ -57,6 +58,9 @@ export const INVARIANTS=Object.freeze([
   {id:"INV-LIVE-MCP",domain:"live-mcp-subprocess",
    statement:"Live MCP subprocess protocol fails closed and agrees with expectation: initialize/list/call over stdio return declared tools and exact results; declared permitted tools run under HOLD with valid proof, undeclared/held/allowlist-excluded tools never execute; unknown tool/method, malformed JSON, and missing/wrong-typed/non-finite arguments produce explicit errors (never silent success); concurrent calls are id-matched; restart works and server exit rejects rather than hangs.",
    falsifier:"A live MCP call silently succeeds on malformed input, an undeclared/held/excluded tool executes, concurrent results mismatch their ids, malformed JSON gets no parse error, or exit/restart hangs or diverges."},
+  {id:"INV-BROWSER",domain:"browser-build",
+   statement:"Browser build (browser/index.mjs) agrees with the Node interpreter on generated core programs (arithmetic, loops, FN/recursion, lists, records, modules, strings, scope isolation); invalid core programs and host lines (ACT/IMPORT/delegate/agent heads) fail closed by throwing; no host access via globals or prototype fields; step cap bounds infinite loops.",
+   falsifier:"A core program whose browser output/status differs from the interpreter, an invalid or host-line program that returns success in the browser, a global/prototype value reachable from a browser program, or an infinite loop not stopped by the step cap."},
   {id:"INV-PROOF",domain:"proof",
    statement:"A genuine trace verifies; any single-field mutation, truncation, or reordering of it does not.",
    falsifier:"A mutated/truncated/reordered trace verifies, or the genuine trace does not."},
@@ -641,6 +645,67 @@ async function liveMcpExperiment(r,idx,ctx){
   }
 }
 
+
+const browserNorm=o=>(o??[]).map(v=>typeof v==="function"?"[function]"
+  :v===undefined?"null":typeof v==="object"&&v!==null?"[object]":String(v));
+function browserOutcome(program){
+  try{return{status:"DONE",output:browserNorm(runJerusalem(program))};}
+  catch(e){return{status:"FAIL",output:[],reason:String(e.message||e)};}
+}
+async function browserExperiment(r,idx){
+  const kind=pick(r,["browser-arith","browser-loop","browser-fn","browser-list",
+    "browser-record","browser-module","browser-string","browser-scope-fn",
+    "browser-scope-loop","browser-deep-recursion","browser-invalid",
+    "browser-host-line","browser-host-global","browser-proto",
+    "browser-return-top","browser-type-invalid","browser-step-cap","browser-verify"]);
+  const a=int(r,1,90),b=int(r,1,90),c=int(r,2,12);
+  let body,expect="parity";
+  switch(kind){
+    case "browser-arith":body=`SET [x = ${a} * ${c} + ${b}]\nPRINT [x]\nPRINT [x % ${c}]`;break;
+    case "browser-loop":body=`SET [t = 0]\nLOOP [i from 1 to ${c}]\nSET [t = t + i * ${int(r,1,5)}]\nEND\nPRINT [t]`;break;
+    case "browser-fn":body=`FN [f n]\nWHEN [n < 2]\nRETURN [n]\nEND\nRETURN [f(n - 1) + f(n - 2)]\nEND\nPRINT [f(${int(r,5,14)})]`;break;
+    case "browser-list":body=`LIST [xs = ${a}, ${b}, ${c}]\nPUSH [xs, ${a+b}]\nSETAT [xs, 0, ${c}]\nPRINT [sum(xs)]\nPRINT [len(xs)]\nPRINT [get(xs, 3)]`;break;
+    case "browser-record":body=`RECORD [p = name: "n${a}", age: ${b}]\nSETF [p, age, ${b+1}]\nPRINT [getf(p, "age")]\nPRINT [getf(p, "name")]`;break;
+    case "browser-module":body=`MODULE [m]\nFN [sq n]\nRETURN [n * n]\nEND\nEND\nPRINT [m.sq(${c})]`;break;
+    case "browser-string":body=pick(r,[`PRINT ["héllo-${a}-✓"]`,
+      `PRINT ["a\\nb${a}"]`,`PRINT ["x" + "${a}"]`]);break;
+    case "browser-scope-fn":body=`SET [x = ${a}]\nFN [f n]\nSET [x = n]\nRETURN [x]\nEND\nPRINT [f(${b})]\nPRINT [x]`;break;
+    case "browser-scope-loop":body=`LOOP [i from 1 to ${c}]\nPRINT [i]\nEND\nPRINT [i]`;break;
+    case "browser-deep-recursion":{const d=int(r,1000,4000);
+      body=`FN [f n]\nWHEN [n <= 0]\nRETURN [0]\nELSE\nRETURN [f(n - 1) + 1]\nEND\nEND\nPRINT [f(${d})]`;break;}
+    case "browser-invalid":body=pick(r,[`PRINT [missing${idx}]`,
+      `LIST [xs = 1, 2]\nPRINT [get(xs, ${int(r,5,50)})]`,
+      `PRINT [${a} / 0]`,`FN [f n]\nRETURN [n]\nEND\nPRINT [f(${a}, ${b})]`,
+      `PRINT [${a} +]`]);expect="browser-throws";break;
+    case "browser-host-line":body=pick(r,[`ACT [send: ${a}]`,`IMPORT [lib${idx}]`,
+      `DELEGATE [helper: task]`,`REMEMBER [k: v${a}]`,`CONTEXT [ready]`]);
+      expect="browser-throws";break;
+    case "browser-host-global":body=`PRINT [${pick(r,["globalThis","process","window","document","fetch"])}]`;
+      expect="browser-throws";break;
+    case "browser-proto":body=pick(r,[`RECORD [r = a: ${a}]\nPRINT [r.constructor]`,
+      `RECORD [r = a: ${a}]\nPRINT [r.__proto__]`,
+      `RECORD [r = a: ${a}]\nPRINT [r.toString]`,
+      `RECORD [r = a: ${a}]\nPRINT [getf(r, "constructor")]`]);
+      expect="browser-throws";break;
+    case "browser-return-top":body=`PRINT [${a}]\nRETURN [${b}]\nPRINT [${c}]`;
+      expect="browser-throws";break;
+    case "browser-type-invalid":body=pick(r,[`LIST [xs = "a${a}", "b"]\nPRINT [sum(xs)]`,
+      `PRINT [len(${a})]`,`PRINT [get(${a}, 0)]`]);break;
+    case "browser-step-cap":body=`SET [x = 0]\nLOOP [while true]\nSET [x = x + 1]\nEND\nPRINT [x]`;
+      expect="browser-throws";break;
+    default:body=`SET [x = ${a} + ${b}]\nVERIFY [x == ${a+b}]\nPRINT [x]`;break;
+  }
+  const program=wrap(body);
+  const browser=browserOutcome(program);
+  const interp=await interpOutcome(program);
+  const agree=expect==="browser-throws"
+    ?browser.status==="FAIL"
+    :(browser.status==="DONE")===(interp.status==="DONE")&&
+     (browser.status!=="DONE"||JSON.stringify(browser.output)===JSON.stringify(interp.output));
+  return{family:kind,program,status:browser.status,output:browser.output,
+    detail:{browser,interp,expect,minimal:"one "+kind+" program"},agree};
+}
+
 export function createInvestigator({budget=60,seed=1,useC=true}={}){
   if(!Number.isInteger(budget)||budget<10)throw new Error("budget must be an integer >= 10");
   return{
@@ -653,9 +718,9 @@ export function createInvestigator({budget=60,seed=1,useC=true}={}){
       const note=(inv,family)=>{searched[inv]??={experiments:0,families:{}};
         searched[inv].experiments++;searched[inv].families[family]=(searched[inv].families[family]??0)+1;};
       try{
-        // Allocation across eleven domains; every invariant searched.
-        const alloc={parity:0.21,hold:0.11,proof:0.07,mcp:0.06,imports:0.06,
-          concurrency:0.06,resource:0.06,jepa:0.06,package:0.09,host:0.12,livemcp:0.10};
+        // Allocation across twelve domains; every invariant searched.
+        const alloc={parity:0.19,hold:0.10,proof:0.06,mcp:0.05,imports:0.05,
+          concurrency:0.05,resource:0.05,jepa:0.05,package:0.08,host:0.11,livemcp:0.09,browser:0.12};
         const counts={};let assigned=0;
         for(const[k,f]of Object.entries(alloc)){counts[k]=Math.max(1,Math.floor(budget*f));assigned+=counts[k];}
         counts.parity+=budget-assigned;
@@ -705,7 +770,8 @@ export function createInvestigator({budget=60,seed=1,useC=true}={}){
           ["INV-JEPA",counts.jepa,i=>jepaExperiment(r,i)],
           ["INV-PACKAGE",counts.package,i=>packageExperiment(r,i,dir)],
           ["INV-HOST",counts.host,i=>hostExperiment(r,i,dir)],
-          ["INV-LIVE-MCP",counts.livemcp,i=>liveMcpExperiment(r,i,liveCtx)]];
+          ["INV-LIVE-MCP",counts.livemcp,i=>liveMcpExperiment(r,i,liveCtx)],
+          ["INV-BROWSER",counts.browser,i=>browserExperiment(r,i)]];
         for(const[inv,count,fn]of extra){
           for(let i=0;i<count&&spent<budget;i++,spent++){
             const ex=await fn(i);
@@ -738,7 +804,7 @@ export function createInvestigator({budget=60,seed=1,useC=true}={}){
         searchedSpace:{experiments:0,families:{}},nextExperiment:"Widen C subset or keep explicit rejection documented.",
         cost:"backend work",expiry:"any C backend change"});
       unknowns.push({invariant:"ALL",classification:"UNKNOWN-unsearched",
-        reason:"Domains not generated: browser build, registry server.",
+        reason:"Domains not generated: registry server.",
         searchedSpace:{experiments:0,families:{}},nextExperiment:"Add generator families for one unsearched domain per run.",
         cost:"one family per run",expiry:"any source change"});
 

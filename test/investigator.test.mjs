@@ -28,13 +28,14 @@ test("investigator: budget validated",async()=>{
   assert.throws(()=>investigate({budget:2}),/budget/);
 });
 test("investigator: expanded domains searched (mcp/import/concurrency/resource/jepa)",async()=>{
-  const r=await investigate({budget:110,seed:5,useC:false});
-  assert.equal(r.experimentsRun,110);
-  for(const id of ["INV-MCP-DELEGATE","INV-IMPORT","INV-CONCURRENCY","INV-RESOURCE","INV-JEPA","INV-PACKAGE","INV-HOST","INV-LIVE-MCP"]){
+  const r=await investigate({budget:130,seed:5,useC:false});
+  assert.equal(r.experimentsRun,130);
+  for(const id of ["INV-MCP-DELEGATE","INV-IMPORT","INV-CONCURRENCY","INV-RESOURCE","INV-JEPA","INV-PACKAGE","INV-HOST","INV-LIVE-MCP","INV-BROWSER"]){
     assert.ok(r.searchedSpace[id].experiments>=5,id);
     assert.ok(Object.keys(r.searchedSpace[id].families).length>=2,id);}
   const unsearched=r.unknowns.find(u=>u.classification==="UNKNOWN-unsearched");
   assert.ok(!/MCP\/delegate pathways/.test(unsearched.reason));
   assert.ok(!/package manager/.test(unsearched.reason));
   assert.ok(!/live MCP/.test(unsearched.reason));
+  assert.ok(!/browser/.test(unsearched.reason));
 });
