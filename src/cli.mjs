@@ -2,7 +2,11 @@
 import {readFileSync,existsSync} from "node:fs";
 import path from "node:path";
 import {fileURLToPath} from "node:url";
-import {validate,narrate,createRuntime,demoTools,doctor} from "./index.mjs";
+// Direct module imports, not index.mjs: cold CLI must not parse
+// investigator/host/ml/app/selfhost to run one program.
+import {validate} from "./validator.mjs";
+import {narrate} from "./narrator.mjs";
+import {createRuntime,demoTools} from "./runtime.mjs";
 const USAGE="jerusalem [--run] <program-file> [--import-dir <dir>]\n"+
   "tools: format lint debug lsp completions explain (library API)\n"+
   "doctor: jerusalem --doctor <program-file>\n"+
@@ -31,6 +35,7 @@ try{text=readFileSync(file,"utf8");}
 catch(e){console.error(`error: cannot read ${file}: ${e.code||e.message}`);
   process.exit(2);}
 if(doctorMode){
+  const {doctor}=await import("./doctor.mjs");
   const d=await doctor(text);
   console.log(JSON.stringify(d));
   // Doctor gates like validate/--run: exit 0 only when every check

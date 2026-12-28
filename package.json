@@ -11,6 +11,9 @@
   "main": "src/index.mjs",
   "exports": {
     ".": "./src/index.mjs",
+    "./fast": "./src/fast.mjs",
+    "./runtime": "./src/runtime.mjs",
+    "./speed": "./src/physics.mjs",
     "./browser": "./browser/index.mjs",
     "./browser/index.mjs": "./browser/index.mjs",
     "./src/*.mjs": "./src/*.mjs",

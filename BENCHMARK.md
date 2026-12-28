@@ -35,3 +35,24 @@ Honest reading: repeated/predicted answers beat recompute in any
 language; native fib shape beats hand C via GCC partial inlining;
 cold loop loses to hand-C closed form (overflow checks); parallel
 win is warmed-heavy only and machine-dependent.
+
+## Cold/warm fix (2026-12-28, after v0.45, shared-CPU cell, medians)
+Culprits: generated code carried every helper+builtin (10.6KB for
+loop100k), per-iteration step-cap store to shared counter, temp
+assignments for pure operands, CLI/fast importing the full index
+(investigator/host/ml/app/selfhost) to run one program.
+Fixes: emit only referenced helpers/builtins (loop code 1.5KB,
+fib 2.3KB), step cap checked per 1024 iterations (synced at loop
+end/RETURN, exact steps, cap throw may lag <1024 as interpreter),
+pure-operand inline guards, CLI direct imports + lazy doctor,
+runAuto lazy runtime, light entries jerusalem-language/fast|runtime|speed.
+Before -> after (fresh processes, median):
+  CLI --run first-user     ~229ms -> ~110ms
+  cold fast-entry loop     ~19.6ms -> ~18-19ms (import 9.7 -> ~7.5ms)
+  warm loop100k            ~162us -> ~146-152us (JS ~147-149us: parity)
+  warm fib20               ~114us -> ~114-120us (JS ~92us: still behind)
+Honest reading: loop warm reaches JS parity; fib warm remains
+~20% behind JS, the price of per-call type+depth guards plain JS
+does not carry. Cold package-root import still loads everything
+(~47-52ms total first run); use /fast entry for cold. First-run
+validate+compile+JIT (~10ms) not removed: gate stays.

@@ -102,7 +102,11 @@ Measured, reproduce with the commands in SCORES.md:
   triggers GCC partial inlining — same shape hand-written ties), loop100k ~56us (hand C closed-form ~0 wins that shape;
   overflow checks block it); Python fib20 ~1.19ms / loop ~4.57ms;
   parallel fib25x16 warmed 18.5ms -> 12.0ms (4 workers, shared
-  CPU). Rust not measured (no rustc here). ACT/IMPORT refused on
+  CPU). Cold/warm fix after v0.45: CLI first-user ~229ms ->
+  ~110ms, warm loop100k JS parity (~146-152us), warm fib20
+  ~114-120us vs JS ~92us (type+depth guards); cold import via
+  jerusalem-language/fast avoids loading the full index.
+  Rust not measured (no rustc here). ACT/IMPORT refused on
   cached/parallel routes. Bound: repeated/predicted answers beat
   recompute in any language; cold general compute does not beat
   C/Rust; 1ns whole-program is below one memory access

@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased — cold/warm speed fix
+Generated JS emits only referenced helpers/builtins (loop100k
+code 10.6KB -> 1.5KB); step cap checked per 1024 loop iterations
+with exact step sync at loop end/RETURN (cap throw may lag
+<1024 iterations, as interpreter); pure-operand inline type
+guards without temps; CLI imports modules directly instead of
+index (doctor lazy), runAuto loads runtime lazily; light package
+entries ./fast ./runtime ./speed for cold import. Measured
+medians: CLI first-user ~229ms -> ~110ms; warm loop100k
+~162us -> ~146-152us (JS parity); warm fib20 ~114-120us vs JS
+~92us (type+depth guards remain). Package-root cold import
+unchanged by design; use jerusalem-language/fast cold.
+
+
 ## v0.45.0 — 2026-12-28
 Speed version. createSpeedEngine one door four routes: cache/
 predict+prefetch physics, native-batch C compute (runBatch/

@@ -1,5 +1,6 @@
 import {compileToJs} from "./codegen.mjs";
-import {createRuntime,demoTools} from "./runtime.mjs";
+// Runtime (interpreter/tools) loads lazily in runAuto's fallback so
+// the cold fast path parses only the codegen chain.
 const cache=new Map();
 export function runFast(text){
   // A10: a text-keyed cache cannot see imported files change, so
@@ -9,7 +10,8 @@ export function runFast(text){
 }
 export async function runAuto(text){
  try{const r=runFast(text);return {route:"fast",output:r.output,vars:r.vars}}
- catch(e){const r=await createRuntime({tools:demoTools}).run(text);return {route:"runtime",...r}}
+ catch(e){const {createRuntime,demoTools}=await import("./runtime.mjs");
+   const r=await createRuntime({tools:demoTools}).run(text);return {route:"runtime",...r}}
 }
 // Warm until JIT tier-up (measured: ~50 reps to parity on loop
 // shapes); stop early if one run is already expensive.
