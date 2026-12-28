@@ -118,7 +118,12 @@ export async function buildNativeFile(text,outFile,
     const fd=fs.openSync(tmp,"wx",0o755);
     try{fs.writeFileSync(fd,fs.readFileSync(n.bin));}
     finally{fs.closeSync(fd);}
-    fs.renameSync(tmp,outFile);
+    if(force)fs.renameSync(tmp,outFile);
+    else{try{fs.linkSync(tmp,outFile);}
+      catch(e){if(e.code==="EEXIST")
+        throw new Error(`refusing overwrite ${outFile} (force to replace)`);
+        throw e;}
+      fs.rmSync(tmp,{force:true});}
     return {outFile:path.resolve(outFile),compileMs:n.compileMs,
       flagsUsed:n.flagsUsed,fallback:n.fallback,route:"native-file",
       bound:"C subset only; compile paid once; trusted-host binary"};

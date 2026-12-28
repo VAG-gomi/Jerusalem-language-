@@ -206,11 +206,20 @@ export function createRuntime({tools={},delegates={},memory={},timeoutMs=5000,
       trace.push(e);prev=e.hash;
     };
     const globalEnv=new Env();
+    // Call-depth cap: step cap counts lines, so unbounded recursion
+    // would accumulate ~1e6 frames and OOM-abort the host before the
+    // step cap fires (Levels hunt, v0.50). 50000 keeps the documented
+    // deeper-than-fast recursion (20000 verified) with bounded heap;
+    // beyond it fails closed as FAIL, never a host crash.
+    let callDepth=0;const MAX_CALL_DEPTH=50000;
     async function invoke(callee,args,name,callerEnv){
       const fn=callee?.__jerusalem;
       if(fn){
         if(args.length!==fn.params.length)
           throw new Error(`${name} expects ${fn.params.length} args, got ${args.length}`);
+        if(++callDepth>MAX_CALL_DEPTH){callDepth--;
+          throw new Error(`call depth cap ${MAX_CALL_DEPTH} exceeded (unbounded recursion?)`);}
+        try{
         // Lexical capture: a nested FN reads its defining environment;
         // SET writes the callee frame, so writes do not leak outward.
         const env=new Env(fn.closure||globalEnv);
@@ -218,6 +227,7 @@ export function createRuntime({tools={},delegates={},memory={},timeoutMs=5000,
         const sig=await execRange(fn.start+1,fn.end,env,null);
         if(sig?.halt)throw Object.assign(new Error(reason||"halt"),{__halt:true});
         return sig?.returnValue??null;
+        }finally{callDepth--;}
       }
       if(typeof callee==="function"){
         if(args.length!==callee.length)
@@ -483,16 +493,21 @@ export function createRuntime({tools={},delegates={},memory={},timeoutMs=5000,
   // interleaving leaked one run's writes into another's result.
   // Bound: a tool must not re-enter run() on the same runtime
   // (it would wait for itself); use a separate runtime there.
-  let runQueue=Promise.resolve();
+  let runQueue=Promise.resolve(),activeRuns=0;
   const run=text=>{
+    activeRuns++;
     const p=runQueue.then(()=>runInner(text));
-    runQueue=p.then(()=>{},()=>{});
+    runQueue=p.then(()=>{activeRuns--;},()=>{activeRuns--;});
     return p;
   };
   return {run,
     snapshot:()=>({memory:Object.fromEntries(mem),
       links:Object.fromEntries([...links].map(([k,s])=>[k,[...s]]))}),
-    restore:snap=>{const valid=validateSnapshot(snap); // atomic: validate first
+    restore:snap=>{ // Levels P03: restore must not bypass the run
+      // queue and rewrite memory under an active/queued run.
+      if(activeRuns>0)throw new Error(
+        "restore: runtime has active or queued runs; await them first");
+      const valid=validateSnapshot(snap); // atomic: validate first
       mem.clear();valid.memory.forEach(([k,v])=>mem.set(k,v));
       links.clear();valid.links.forEach(([k,arr])=>links.set(k,new Set(arr)));}};
 }

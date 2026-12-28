@@ -86,7 +86,7 @@ function checkOutFile(outFile,force){
   if(st&&!force)
     throw new Error(`refusing overwrite ${outFile} (force to replace)`);
 }
-async function compileTo(cSource,outFile,{cc,flags,timeoutMs,includeDir}){
+async function compileTo(cSource,outFile,{cc,flags,timeoutMs,includeDir,force=false}){
   const tmp=`${outFile}.tmp-${process.pid}-`+
     Math.random().toString(36).slice(2,10);
   const tmpC=`${tmp}.c`;
@@ -104,7 +104,14 @@ async function compileTo(cSource,outFile,{cc,flags,timeoutMs,includeDir}){
         ...(includeDir?["-I",includeDir]:[]),tmpC,"-o",tmp,"-lm"],timeoutMs);
     }
     fs.chmodSync(tmp,0o755);
-    fs.renameSync(tmp,outFile);
+    if(force)fs.renameSync(tmp,outFile);
+    else{ // Atomic no-overwrite: link fails EEXIST if anything appeared
+      // during the long compile (TOCTOU sentinel clobber, Levels P07).
+      try{fs.linkSync(tmp,outFile);}
+      catch(e){if(e.code==="EEXIST")
+        throw new Error(`refusing overwrite ${outFile} (force to replace)`);
+        throw e;}
+      fs.rmSync(tmp,{force:true});}
     return {outFile:path.resolve(outFile),
       compileMs:Number(process.hrtime.bigint()-t)/1e6,
       flagsUsed,fallback};
@@ -121,7 +128,7 @@ export async function buildNativeRuntime(outFile,
   checkCc(cc,flags);
   checkOutFile(outFile,force);
   const cSource=fs.readFileSync(NATIVE_RUNTIME_C,"utf8");
-  const r=await compileTo(cSource,outFile,{cc,flags,timeoutMs});
+  const r=await compileTo(cSource,outFile,{cc,flags,timeoutMs,force});
   return {...r,route:"native-runtime",version:PACKAGE_VERSION,
     bound:NATIVE_RUNTIME.bound};
 }
@@ -214,7 +221,7 @@ export async function buildNativeProgram(text,outFile,
   checkOutFile(outFile,force);
   const cSource=compileNativeRuntimeSource(text,{importDir});
   const r=await compileTo(cSource,outFile,
-    {cc,flags,timeoutMs,includeDir:path.dirname(NATIVE_RUNTIME_C)});
+    {cc,flags,timeoutMs,force,includeDir:path.dirname(NATIVE_RUNTIME_C)});
   return {...r,route:"native-standalone",version:PACKAGE_VERSION,
     imports:[...resolveImports(text,importDir).keys()],
     bound:NATIVE_RUNTIME.bound};
@@ -247,7 +254,7 @@ export async function buildNativeCompiler(outFile,
   checkOutFile(outFile,force);
   const cSource=compileNativeCompilerSource();
   const r=await compileTo(cSource,outFile,
-    {cc,flags,timeoutMs,includeDir:path.dirname(NATIVE_RUNTIME_C)});
+    {cc,flags,timeoutMs,force,includeDir:path.dirname(NATIVE_RUNTIME_C)});
   return {...r,route:"native-compiler",version:PACKAGE_VERSION,
     bound:"Jerusalem-written compiler embedded, no Node at run "+
       "time; C compiler at build time only; ACT demo tools only, "+

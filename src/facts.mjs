@@ -3,7 +3,12 @@
 import {createHash} from "node:crypto";
 export function createFacts(){
  const facts=new Map(),rules=[];
- const proof=()=>createHash("sha256").update(JSON.stringify([...facts].sort())).digest("hex");
+ // Distinct encoding: JSON.stringify collides NaN/Infinity with null
+ // and drops undefined (Levels P09); tag non-JSON values explicitly.
+ const enc=v=>v===undefined?["undef"]:typeof v==="number"&&!Number.isFinite(v)?
+   ["num",String(v)]:typeof v==="bigint"?["bigint",String(v)]:["json",v];
+ const proof=()=>createHash("sha256").update(
+   JSON.stringify([...facts].sort().map(([k,v])=>[k,enc(v)]))).digest("hex");
  return {
   set(k,v){facts.set(k,v);for(const r of rules)r(Object.fromEntries(facts));return v},
   get(k){return facts.get(k)},

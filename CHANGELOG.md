@@ -1,5 +1,21 @@
 # Changelog
 
+## Unreleased — Eve-like Levels hunt fixes (post-v0.50)
+Levels Safety/Scale/Concurrency/Ecosystem bars all passed on clean
+npm 0.50.0; adversarial hunt confirmed and fixed: interpreter
+unbounded recursion OOM-aborted the host before the step cap
+(now call-depth cap 50000, FAIL closed; legit 20000 still DONE);
+native build rename clobbered a file appearing during compile
+despite refusing overwrite (now atomic link-or-refuse, both
+native paths); restore() bypassed the run queue and rewrote
+memory under an active run (now refused while runs active/queued);
+facts proof collided NaN/Infinity with null (distinct encoding;
+facts proof hashes change). Bounds kept: FileDb/accounts
+single-process, publish multi-process race, tool timeout cannot
+cancel a running JS tool (side effect may complete after FAIL),
+HTTP single-process head-of-line. Scores unchanged 46/60;
+production/outside user/strong autonomy UNKNOWN.
+
 ## v0.50.0 — 2026-12-28
 Council autonomy organs: the M.S.L Council skill seats become
 deterministic machine organs inside Jerusalem (src/council.mjs):
