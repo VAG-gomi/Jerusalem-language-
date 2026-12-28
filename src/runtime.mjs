@@ -143,7 +143,9 @@ export function createRuntime({tools={},delegates={},memory={},timeoutMs=5000,
       if(name==="getf"){const [obj,field]=args;
         if(!obj||typeof obj!=="object"||Array.isArray(obj))
           throw new Error("getf needs a record");
-        if(!(field in obj))throw new Error(`no field ${field}`);
+        // B-02: own properties only; prototype/host values never leak.
+        if(!Object.prototype.hasOwnProperty.call(obj,field))
+          throw new Error(`no field ${field}`);
         return obj[field];}
       if(name in BUILTINS)return BUILTINS[name](...args);
       const fn=functions.get(name);
@@ -210,7 +212,8 @@ export function createRuntime({tools={},delegates={},memory={},timeoutMs=5000,
             for(const part of m[2].trim()?splitTop(m[2]):[]){
               const fm=part.match(/^([a-z][a-z0-9_]*)\s*:\s*(.+)$/);
               if(!fm)throw new Error(`RECORD field needs name: value, got ${part}`);
-              obj[fm[1]]=await ev(fm[2],env);
+              Object.defineProperty(obj,fm[1],{value:await ev(fm[2],env),
+                enumerable:true,writable:true,configurable:true});
             }
             env.set(m[1],obj);last=obj;record(l,JSON.stringify(obj));pc++;continue;
           }
@@ -219,7 +222,9 @@ export function createRuntime({tools={},delegates={},memory={},timeoutMs=5000,
             const obj=env.get(parts[0].trim());
             if(!obj||typeof obj!=="object"||Array.isArray(obj))
               throw new Error("SETF needs a record");
-            obj[parts[1].trim()]=await ev(parts.slice(2).join(","),env);
+            Object.defineProperty(obj,parts[1].trim(),
+              {value:await ev(parts.slice(2).join(","),env),
+               enumerable:true,writable:true,configurable:true});
             last=obj;record(l,JSON.stringify(obj));pc++;continue;
           }
           if(l.head==="FN"){
