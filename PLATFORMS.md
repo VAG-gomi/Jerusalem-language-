@@ -1,8 +1,8 @@
 # Platforms
 Node/npm live jerusalem-language. GitHub public MIT CI.
-Browser playground subset SET PRINT LOOP WHEN ELSE.
+Browser playground: programming core (SET PRINT WHEN/ELSE LOOP FN/RETURN
+LIST/PUSH/SETAT MODULE RECORD), no eval, no host access, ACT fails closed;
+browser output verified identical to Node interpreter in test/browser.test.mjs.
 Linux native binaries checker parser compiler interpreter.
-Next: browser FN/LIST, installer polish, DGRIM OS app,
-Android/Windows/Mac packaging.
-Browser FN/LIST next, installer polish, DGRIM OS app,
-Android/Windows/Mac packaging road.
+Android Termux path.
+Next: installer polish, DGRIM OS app, Android/Windows/Mac packaging.

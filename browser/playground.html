@@ -1,42 +1,32 @@
 <!DOCTYPE html><html><head><meta charset="utf-8">
 <title>Jerusalem Playground</title>
 <style>body{font-family:monospace;background:#111;color:#eee;padding:20px}
-textarea{width:100%;height:220px;background:#222;color:#eee}
+textarea{width:100%;height:300px;background:#222;color:#eee}
 button{padding:8px 20px;font-size:16px}pre{background:#222;padding:12px}</style>
 </head><body><h1>Jerusalem Playground ◆</h1>
-<p>Browser subset: SET, PRINT, LOOP, WHEN/ELSE, expressions.
-Full language runs in Node; this proves the browser platform face.</p>
+<p>Browser programming core: SET, PRINT, WHEN/ELSE, LOOP, FN/RETURN,
+LIST/PUSH/SETAT, MODULE, RECORD. No eval, no host access; ACT fails closed.
+Full agent/JEPA language runs in Node.</p>
 <textarea id="src">ASL [creator: browser]
 GOAL [compute]
 HOLD [delete, spend, send]
-SET [total = 0]
-LOOP [i from 1 to 10]
-SET [total = total + i]
+FN [fib n]
+WHEN [n < 2]
+RETURN [n]
 END
-PRINT [total]
+RETURN [fib(n - 1) + fib(n - 2)]
+END
+LIST [scores = 10, 20, 30]
+PUSH [scores, 40]
+PRINT [fib(15)]
+PRINT [sum(scores)]
 REPORT [ledger, proof]</textarea>
-<br><button onclick="run()">Run</button><pre id="out"></pre>
-<script>
-function run(){
-  const vars={},out=[];const lines=document.getElementById('src').value
-    .split('\n').map(s=>s.trim()).filter(Boolean);
-  const ev=e=>Function('v','with(v){return ('+e.replace(/\b([a-z][a-z0-9_]*)\b/g,'v.$1')+')}')(vars);
-  let pc=0;const stack=[];
-  while(pc<lines.length){
-    const m=lines[pc].match(/^([A-Z]+)(?: \[([\s\S]*)\])?$/);
-    if(!m){out.push('bad line: '+lines[pc]);break;}
-    const[,head,frame]=m;
-    if(head==='SET'){const s=frame.match(/^(\w+)\s*=\s*(.+)$/);vars[s[1]]=ev(s[2]);}
-    else if(head==='PRINT')out.push(ev(frame));
-    else if(head==='LOOP'){const s=frame.match(/^(\w+) from (.+) to (.+)$/);
-      if(!(s[1] in vars)||vars[s[1]]===undefined){vars[s[1]]=ev(s[2]);stack.push(pc);}
-      else vars[s[1]]++;
-      if(vars[s[1]]>ev(s[3])){delete vars[s[1]];stack.pop();
-        let d=1;pc++;while(pc<lines.length&&d){if(lines[pc].startsWith('LOOP'))d++;
-        if(lines[pc]==='END')d--;pc++;}continue;}}
-    else if(head==='END'){if(stack.length){pc=stack[stack.length-1];continue;}}
-    pc++;
-  }
-  document.getElementById('out').textContent=out.join('\n');
-}
+<br><button id="run">Run</button><pre id="out"></pre>
+<script type="module">
+import { runJerusalem } from "./engine.mjs";
+document.getElementById("run").onclick = () => {
+  const out = document.getElementById("out");
+  try { out.textContent = runJerusalem(document.getElementById("src").value).join("\n"); }
+  catch (e) { out.textContent = "REPAIR: " + e.message; }
+};
 </script></body></html>
