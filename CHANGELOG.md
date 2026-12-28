@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.36.0 — 2026-12-28
+Token proof road: larger-task diagnostic ratio 0.465, fresh larger20
+20/20 ratio 0.164 PASS bounded, independent 200-task card, 200-task
+run 200/200 proof 200/200 doubt 40/40 ratio 0.325 PASS bounded
+(self-run generated families, not independent proof). Tests 93/93.
+
 ## v0.35.0 — 2026-12-28
 Session header fix for Fresh20 token failure: ASL/GOAL/HOLD ceremony paid
 once per agent session via createSession, compact model face counted.
