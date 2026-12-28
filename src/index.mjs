@@ -23,3 +23,4 @@ export {createSession,DEFAULT_HEADER} from "./session.mjs";
 export {runFast,runAuto,warmFast} from "./fast.mjs";
 export {createFacts} from "./facts.mjs";
 export {doctor} from "./doctor.mjs";
+export {createInvestigator,investigate,INVARIANTS,UNKNOWN_TAXONOMY,shrink} from "./investigator.mjs";

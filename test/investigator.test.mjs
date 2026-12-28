@@ -1,0 +1,29 @@
+import test from "node:test";import assert from "node:assert";
+import {investigate,INVARIANTS,UNKNOWN_TAXONOMY,shrink} from "../src/investigator.mjs";
+
+test("investigator: budgeted run, searched map, UNKNOWN taxonomy, evidence hash",async()=>{
+  const r=await investigate({budget:30,seed:7,useC:false});
+  assert.equal(r.experimentsRun,30);
+  assert.equal(r.invariants.length,INVARIANTS.length);
+  for(const inv of INVARIANTS)assert.ok(r.searchedSpace[inv.id].experiments>0,inv.id);
+  for(const u of r.unknowns){
+    assert.ok(UNKNOWN_TAXONOMY.includes(u.classification),u.classification);
+    assert.ok(u.reason&&u.nextExperiment&&u.cost&&u.expiry);}
+  assert.match(r.evidenceHash,/^[0-9a-f]{64}$/);
+  assert.ok(r.verdict==="CONFIRMED-FINDINGS"||r.verdict.startsWith("UNKNOWN-"));
+  for(const f of r.findings)assert.equal(f.classification,"CONFIRMED");
+});
+test("investigator: deterministic for same seed",async()=>{
+  const a=await investigate({budget:20,seed:3,useC:false});
+  const b=await investigate({budget:20,seed:3,useC:false});
+  assert.equal(a.evidenceHash,b.evidenceHash);
+});
+test("investigator: shrink minimises while predicate holds",async()=>{
+  const prog="ASL [x]\nSET [a = 99]\nPRINT [a]\nPRINT [2]\nREPORT [ledger, proof]";
+  const {program}=await shrink(prog,async p=>p.includes("PRINT [a]"));
+  assert.ok(!program.includes("PRINT [2]"));
+  assert.ok(program.includes("PRINT [a]"));
+});
+test("investigator: budget validated",async()=>{
+  assert.throws(()=>investigate({budget:2}),/budget/);
+});
