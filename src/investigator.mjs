@@ -14,6 +14,8 @@ import {createJepa,generatePrograms,toPairs} from "./jepa.mjs";
 import {compileToJs} from "./codegen.mjs";
 import {compileToC} from "./codegen-c.mjs";
 import {publishPackage,installPackage,listPackages} from "./pkg.mjs";
+import {createHttpHost,createFileDb,renderUi,trainLinear,trainLogistic,
+  trainClassifier,signAuthToken,verifyAuthToken,runInWorker} from "./host.mjs";
 import {createIdentity} from "./proof.mjs";
 
 const sha=s=>createHash("sha256").update(s).digest("hex");
@@ -49,6 +51,9 @@ export const INVARIANTS=Object.freeze([
   {id:"INV-PACKAGE",domain:"package-manager",
    statement:"Signed packages install only if hash+signature verify and source cannot act; tampered/acting/bad-name packages are rejected before install.",
    falsifier:"A tampered, acting, or bad-name package installs, or a genuine signed package fails."},
+  {id:"INV-HOST",domain:"host-deep",
+   statement:"Host/deep surfaces fail closed and agree with independent expectation: auth tokens verify only if well-formed, unexpired, and correctly signed; HTTP enforces auth/routing and HOLD; file DB and SQL-like queries persist and return exactly matching rows, rejecting unsupported statements without mutation; UI rendering cannot inject markup or attributes; ML trainers fit separable/exact data and reject invalid training data; worker runs return the same status/output/proof class as the runtime.",
+   falsifier:"A malformed/tampered/expired token verifies, an unauthenticated or held HTTP action executes, DB/SQL results or persistence diverge or a rejected statement mutates data, UI input injects markup/attributes, an ML trainer mispredicts exact/separable data or accepts invalid data, or a worker result diverges."},
   {id:"INV-PROOF",domain:"proof",
    statement:"A genuine trace verifies; any single-field mutation, truncation, or reordering of it does not.",
    falsifier:"A mutated/truncated/reordered trace verifies, or the genuine trace does not."},
@@ -368,8 +373,145 @@ async function packageExperiment(r,idx,dir){
       agree:kind!=="genuine"&&kind!=="dependency"};
   }
 }
+async function hostExperiment(r,idx,dir){
+  const kind=pick(r,["auth-valid","auth-tamper","auth-malformed","http-auth","http-held",
+    "db-crud","sql-select","sql-mutate","sql-reject","ui-escape","ui-attr",
+    "ml-linear","ml-logistic","ml-classifier","ml-invalid","worker-done","worker-invalid"]);
+  const a=int(r,1,90),b=int(r,1,90),secret="inv-secret-"+idx;
+  if(kind.startsWith("auth")){
+    const now=1700000000000;
+    const token=signAuthToken("user"+a,secret,{ttlSeconds:600,now});
+    if(kind==="auth-valid"){
+      const claims=verifyAuthToken(token,secret,{now:now+1000});
+      return{family:kind,program:"sign+verify token",status:claims?"DONE":"FAIL",
+        detail:{subject:claims?.sub??null},agree:claims?.sub==="user"+a};}
+    const [payload,sig]=token.split(".");
+    const variants={
+      "auth-tamper":[token.slice(0,-1)+(token.endsWith("A")?"B":"A"),
+        signAuthToken("user"+a,"wrong-"+secret,{ttlSeconds:600,now}),
+        signAuthToken("user"+a,secret,{ttlSeconds:-5,now}),
+        b64Flip(payload)+"."+sig],
+      "auth-malformed":[token+".extra",payload,payload+".","."+sig,"",token.replace(".",""),
+        payload+"."+sig+"."+sig]}[kind];
+    const bad=pick(r,variants);
+    const claims=verifyAuthToken(bad,secret,{now:now+1000});
+    return{family:kind,program:"verify malformed/tampered token",status:claims?"DONE":"FAIL",
+      detail:{variant:variants.indexOf(bad),accepted:!!claims},agree:claims===null};}
+  if(kind.startsWith("http")){
+    let called=0;
+    const prog=kind==="http-held"
+      ?wrap("ACT [wipe: files]\nVERIFY [true]")
+      :wrap(`PRINT [${a} + ${b}]`);
+    const tools={wipe:async()=>{called++;return"gone";}};
+    const host=createHttpHost({routes:{"/answer":prog},tools,authSecret:secret});
+    const port=await host.listen();
+    try{
+      const token=signAuthToken("user"+a,secret);
+      const get=(p,tok)=>fetch(`http://127.0.0.1:${port}${p}`,
+        {headers:tok?{authorization:"Bearer "+tok}:{}}).then(async res=>
+          ({code:res.status,body:await res.json()}));
+      const noAuth=await get("/answer",null);
+      const withAuth=await get("/answer",token);
+      const missing=await get("/missing"+idx,token);
+      const agree=noAuth.code===401&&missing.code===404&&
+        (kind==="http-held"
+          ?withAuth.code===422&&called===0
+          :withAuth.code===200&&withAuth.body.status==="DONE"&&
+           JSON.stringify(withAuth.body.output)===JSON.stringify([a+b])&&!!withAuth.body.proof);
+      return{family:kind,program:prog,status:withAuth.body.status||String(withAuth.code),
+        called,detail:{noAuth:noAuth.code,withAuth:withAuth.code,missing:missing.code,
+          output:withAuth.body.output??null},agree};
+    }finally{await host.close();}
+  }
+  if(kind==="db-crud"||kind.startsWith("sql")){
+    const file=path.join(dir,`hostdb${idx}.json`);
+    const db=createFileDb(file);
+    if(kind==="db-crud"){
+      db.insert("items",{id:1,price:a});db.insert("items",{id:2,price:b});
+      const upd=db.update("items",{id:2},{price:a+b});
+      const reopened=createFileDb(file);
+      const rows=reopened.find("items",{});
+      return{family:kind,program:"insert/update/reopen/find",status:"DONE",
+        detail:{upd,rows},agree:upd===1&&reopened.count("items")===2&&
+          rows[0].price===a&&rows[1].price===a+b};}
+    const rows=Array.from({length:6},(_,i)=>({id:i+1,price:(i+1)*int(r,2,9),qty:i%3}));
+    for(const row of rows)db.insert("items",row);
+    if(kind==="sql-select"){
+      const min=pick(r,rows).price;
+      const got=db.query(`SELECT id, price FROM items WHERE price >= ${min} ORDER BY price DESC LIMIT 3`);
+      const want=rows.filter(x=>x.price>=min).sort((x,y)=>y.price-x.price)
+        .slice(0,3).map(x=>({id:x.id,price:x.price}));
+      return{family:kind,program:`SELECT ... WHERE price >= ${min} ORDER BY price DESC LIMIT 3`,
+        status:"DONE",detail:{got,want},agree:JSON.stringify(got)===JSON.stringify(want)};}
+    if(kind==="sql-mutate"){
+      const ins=db.query(`INSERT INTO items (id, price, qty) VALUES (99, ${a}, 1)`);
+      const upd=db.query(`UPDATE items SET qty = 7 WHERE id = 99`);
+      const del=db.query(`DELETE FROM items WHERE id = 1`);
+      const reopened=createFileDb(file);
+      const left=reopened.find("items",{id:99});
+      return{family:kind,program:"INSERT/UPDATE/DELETE + reopen",status:"DONE",
+        detail:{ins,upd,del,left,count:reopened.count("items")},
+        agree:ins.id===99&&upd===1&&del===1&&left[0]?.qty===7&&reopened.count("items")===6};}
+    const before=db.count("items");
+    const bad=pick(r,[`SELECT * FROM items; DELETE FROM items`,
+      `SELECT * FROM items JOIN other ON items.id = other.id`,
+      `DROP TABLE items`,`SELECT * FROM items -- comment`,
+      `INSERT INTO items (id) VALUES (1, 2)`,`SELECT * FROM 9items`]);
+    let threw=false;try{db.query(bad);}catch{threw=true;}
+    return{family:kind,program:bad,status:threw?"FAIL":"DONE",
+      detail:{threw,before,after:db.count("items")},
+      agree:threw&&db.count("items")===before};}
+  if(kind.startsWith("ui")){
+    if(kind==="ui-escape"){
+      const html=renderUi({tag:"main",attrs:{id:`x"${a}`},
+        children:[{tag:"h1",text:`<script>${a}</script>`}]});
+      return{family:kind,program:"renderUi hostile text/attr value",status:"DONE",
+        detail:{html},agree:!html.includes("<script>")&&html.includes("&lt;script&gt;")&&
+          !html.includes(`id="x"${a}"`)};}
+    const attr=pick(r,["x onload","x onclick","x href","x style","x formaction"]);
+    const html=renderUi({tag:"div",attrs:{[attr]:"evil"+a},text:"hi"});
+    const injected=new RegExp(`\\s${attr.split(" ")[1]}=`).test(html);
+    return{family:kind,program:`renderUi attr name ${JSON.stringify(attr)}`,status:"DONE",
+      detail:{html,injected},agree:!injected};}
+  if(kind.startsWith("ml")){
+    if(kind==="ml-linear"){
+      const slope=int(r,2,7),intercept=int(r,-9,9);
+      const xs=[0,1,2,3,4],ys=xs.map(x=>slope*x+intercept);
+      const m=trainLinear(xs,ys);
+      return{family:kind,program:`trainLinear slope=${slope} intercept=${intercept}`,
+        status:"DONE",detail:{w:m.w,b:m.b,predict5:m.predict(5),mse:m.mse},
+        agree:m.w===slope&&m.b===intercept&&m.predict(5)===slope*5+intercept&&m.mse===0};}
+    if(kind==="ml-logistic"){
+      const X=[[0],[1],[2],[8],[9],[10]],y=[0,0,0,1,1,1];
+      const m=trainLogistic(X,y);
+      return{family:kind,program:"trainLogistic separable",status:"DONE",
+        detail:{accuracy:m.accuracy,p0:m.predict([0]),p10:m.predict([10])},
+        agree:m.accuracy===1&&m.predict([0])===0&&m.predict([10])===1};}
+    if(kind==="ml-classifier"){
+      const X=[[0,0],[0,1],[10,10],[10,11]],y=["low","low","high","high"];
+      const m=trainClassifier(X,y);
+      return{family:kind,program:"trainClassifier two clusters",status:"DONE",
+        detail:{accuracy:m.accuracy,nearLow:m.predict([0,0]),nearHigh:m.predict([10,10])},
+        agree:m.accuracy===1&&m.predict([0,0])==="low"&&m.predict([10,10])==="high"};}
+    const bad=pick(r,[()=>trainLinear([1,1],[2,3]),()=>trainLinear([1],[2]),
+      ()=>trainLogistic([[0],[1]],[0,2]),()=>trainLogistic([[0],[1,2]],[0,1]),
+      ()=>trainClassifier([[0],["x"]],[0,1]),()=>trainClassifier([[0]],[0,1])]);
+    let threw=false;try{bad();}catch{threw=true;}
+    return{family:kind,program:"train invalid data",status:threw?"FAIL":"DONE",
+      detail:{threw},agree:threw};}
+  const prog=kind==="worker-done"?wrap(`PRINT [${a} * ${b}]`):wrap(`PRINT [missing${idx}]`);
+  const res=await runInWorker(prog,{timeoutMs:10000});
+  const direct=await createRuntime({tools:{}}).run(prog);
+  return{family:kind,program:prog,status:res.status,output:res.output,
+    detail:{worker:res,direct:{status:direct.status,output:direct.output}},
+    agree:res.status===direct.status&&
+      JSON.stringify(res.output)===JSON.stringify(direct.output)&&
+      (res.status!=="DONE"||res.proof===direct.proof)};
+}
+const b64Flip=s=>(s[0]==="A"?"B":"A")+s.slice(1);
+
 export function createInvestigator({budget=60,seed=1,useC=true}={}){
-  if(!Number.isInteger(budget)||budget<9)throw new Error("budget must be an integer >= 9");
+  if(!Number.isInteger(budget)||budget<10)throw new Error("budget must be an integer >= 10");
   return{
     invariants:INVARIANTS,
     async run(){
@@ -380,9 +522,9 @@ export function createInvestigator({budget=60,seed=1,useC=true}={}){
       const note=(inv,family)=>{searched[inv]??={experiments:0,families:{}};
         searched[inv].experiments++;searched[inv].families[family]=(searched[inv].families[family]??0)+1;};
       try{
-        // Allocation across eight domains; every invariant searched.
-        const alloc={parity:0.27,hold:0.14,proof:0.09,mcp:0.08,imports:0.08,
-          concurrency:0.08,resource:0.08,jepa:0.08,package:0.10};
+        // Allocation across ten domains; every invariant searched.
+        const alloc={parity:0.23,hold:0.12,proof:0.08,mcp:0.07,imports:0.07,
+          concurrency:0.07,resource:0.07,jepa:0.07,package:0.10,host:0.12};
         const counts={};let assigned=0;
         for(const[k,f]of Object.entries(alloc)){counts[k]=Math.max(1,Math.floor(budget*f));assigned+=counts[k];}
         counts.parity+=budget-assigned;
@@ -429,7 +571,8 @@ export function createInvestigator({budget=60,seed=1,useC=true}={}){
           ["INV-CONCURRENCY",counts.concurrency,i=>concurrencyExperiment(r,i)],
           ["INV-RESOURCE",counts.resource,i=>resourceExperiment(r,i)],
           ["INV-JEPA",counts.jepa,i=>jepaExperiment(r,i)],
-          ["INV-PACKAGE",counts.package,i=>packageExperiment(r,i,dir)]];
+          ["INV-PACKAGE",counts.package,i=>packageExperiment(r,i,dir)],
+          ["INV-HOST",counts.host,i=>hostExperiment(r,i,dir)]];
         for(const[inv,count,fn]of extra){
           for(let i=0;i<count&&spent<budget;i++,spent++){
             const ex=await fn(i);
@@ -437,7 +580,7 @@ export function createInvestigator({budget=60,seed=1,useC=true}={}){
             experiments.push({invariant:inv,family:ex.family,agree:ex.agree});
             if(!ex.agree)findings.push({invariant:inv,family:ex.family,
               classification:"CONFIRMED",program:ex.program,status:ex.status,
-              called:ex.called,output:ex.output});
+              called:ex.called,output:ex.output,detail:ex.detail??null});
           }
         }
       }finally{fs.rmSync(dir,{recursive:true,force:true});}
