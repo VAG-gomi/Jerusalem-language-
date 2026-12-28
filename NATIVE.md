@@ -1,4 +1,4 @@
-# Jerusalem native runtime — v0.47.0
+# Jerusalem native runtime + compiler — v0.48.0
 
 Own executable, no Node. `native/jerusalem.c` is a C interpreter
 for Jerusalem mirroring the JS reference runtime
@@ -43,6 +43,40 @@ refused; unique O_EXCL tmp + rename.
 
 `--native` (v0.46) remains the C integer-subset codegen route;
 `--native-full` is the full-semantics runtime route.
+
+## Native compiler (v0.48)
+
+`selfhost/full.jerusalem` is the complete Jerusalem-written
+parser+compiler to JavaScript: every grammar head is handled
+(programming core, declarations, REMEMBER/LINK memory, ACT
+built-in demo tools echo/add/upper/count with HOLD detention,
+ASK/STOP halt; CONTEXT/TARGET/COST declarations with
+PREDICT/ROLLOUT/ENERGY fail-closed, native parity bound).
+IMPORT is expanded by the driver (declaration-only, containment)
+before the compiler sees lines.
+
+```bash
+jerusalem --build-compiler -o jerusalem-compiler
+./jerusalem-compiler program.jerusalem > program.js   # no Node
+./jerusalem-compiler selfhost/full.jerusalem > compiler.js
+jerusalem-native --compile program.jerusalem > program.js
+```
+
+The C driver only gates the input (same validator; invalid
+input emits no JS), expands imports, feeds lines to the
+Jerusalem compiler program on the native interpreter, and
+prints emitted JS raw. Bootstrap proof (tested): native
+compiler output on the frozen 8-program corpus and on
+`selfhost/full.jerusalem` itself is byte-identical to the
+JS-hosted self compiler; stage-2 (compiled compiler program
+run) emits byte-identical corpus JS. Native self-compile
+~2.6s on this machine class. Library API:
+`buildNativeCompiler(out)`, `compileNativeCompilerSource()`
+from `jerusalem-language/native` (also `./compiler`).
+Bounds: ACT host/file tools and DELEGATE fail closed in
+compiled output (unregistered), JEPA verbs fail closed,
+compiled JS is the output (run it with any JS engine or the
+runCompiledJs helper); autonomy/production UNKNOWN.
 
 ## Measured (shared-CPU cell, medians; `node bench-native.mjs`)
 

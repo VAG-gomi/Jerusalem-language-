@@ -42,7 +42,7 @@ test("native runtime builds, versions, first-user proof matches JS",
   assert.equal(r.route,"native-runtime");
   assert.match(NATIVE_RUNTIME.bound,/no Node/);
   const v=run(BIN,["--version"]);
-  assert.match(v.out,/jerusalem-native 0\.47\.0/);
+  assert.match(v.out,/jerusalem-native 0\.48\.0/);
   const file=path.join(ROOT,"examples/first-user.jerusalem");
   const native=run(BIN,[file]);
   const js=jsCli(file);
@@ -85,6 +85,7 @@ test("native parity: semantics corpus (closures/modules/json/hold/errors)",
     unknown:wrap(`PRINT [nosuchvar]`),
     memory:wrap(`REMEMBER [city: Cumilla]\nLINK [city = home]\nPRINT ["ok"]`),
     ask:`ASL [creator: test]\nGOAL [ask]\nHOLD [delete]\nASK [which road]\nREPORT [ledger, proof]\n`,
+    stop:`ASL [creator: test]\nGOAL [stop]\nHOLD [delete]\nPRINT [1]\nSTOP [done]\n`,
     noasl:`GOAL [x]\nREPORT [ledger, proof]\n`,
     heldgate:`ASL [creator: test]\nGOAL [x]\nHOLD [delete]\nACT [delete: file]\nVERIFY [true]\nREPORT [ledger, proof]\n`,
     external:`ASL [external: stranger]\nGOAL [x]\nHOLD [delete]\nACT [echo: hi]\nVERIFY [true]\nREPORT [ledger, proof]\n`,

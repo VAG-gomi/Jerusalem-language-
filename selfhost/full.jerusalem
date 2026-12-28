@@ -1,5 +1,5 @@
 ASL [creator: full self host compiler]
-GOAL [Jerusalem parses and compiles Jerusalem text to JavaScript]
+GOAL [Jerusalem parses and compiles Jerusalem text to JavaScript all heads]
 HOLD [delete, spend, send]
 FN [split_top s]
 LIST [parts = ]
@@ -625,7 +625,7 @@ SET [q = chr(34)]
 SET [lb = chr(91)]
 SET [rb = chr(93)]
 PUSH [out, q + "use strict" + q + ";"]
-PUSH [out, "const __out = new Array();"]
+PUSH [out, "var __out = new Array();"]
 PUSH [out, "let __last = null;"]
 PUSH [out, "let __steps = 0;"]
 PUSH [out, "let __depth = 0;"]
@@ -689,8 +689,101 @@ PUSH [out, "function indexof(s, p) { return __str(s, " + q + "indexof" + q + ").
 PUSH [out, "function charat(s, i) { return __str(s, " + q + "charat" + q + ").charAt(i); }"]
 PUSH [out, "function chr(n) { return String.fromCharCode(n); }"]
 PUSH [out, "function codeat(s, i) { return __str(s, " + q + "codeat" + q + ").charCodeAt(i); }"]
+PUSH [out, "const __mem = {};"]
+PUSH [out, "const __links = {};"]
+PUSH [out, "function __remember(k, v) { var seen = new Set(); var queue = new Array(); seen.add(k); queue.push(k); while (queue.length) { var cur = queue.pop(); Object.defineProperty(__mem, cur, { value: v, enumerable: true, writable: true, configurable: true }); var linked = Object.prototype.hasOwnProperty.call(__links, cur) ? Reflect.get(__links, cur) : new Array(); for (var i = 0; i < linked.length; i++) { var nxt = linked.at(i); if (!seen.has(nxt)) { seen.add(nxt); queue.push(nxt); } } } return v; }"]
+PUSH [out, "function __link(a, b) { var la = Object.prototype.hasOwnProperty.call(__links, a) ? Reflect.get(__links, a) : new Array(); if (!la.includes(b)) { la.push(b); } Object.defineProperty(__links, a, { value: la, enumerable: true, writable: true, configurable: true }); var lb2 = Object.prototype.hasOwnProperty.call(__links, b) ? Reflect.get(__links, b) : new Array(); if (!lb2.includes(a)) { lb2.push(a); } Object.defineProperty(__links, b, { value: lb2, enumerable: true, writable: true, configurable: true }); if (Object.prototype.hasOwnProperty.call(__mem, a)) { Object.defineProperty(__mem, b, { value: Reflect.get(__mem, a), enumerable: true, writable: true, configurable: true }); } else if (Object.prototype.hasOwnProperty.call(__mem, b)) { Object.defineProperty(__mem, a, { value: Reflect.get(__mem, b), enumerable: true, writable: true, configurable: true }); } return null; }"]
+PUSH [out, "function __halt(status, reason) { var e = new Error(status); e.__jerusalem_halt = status; e.reason = reason; throw e; }"]
+PUSH [out, "function __jepa(head) { throw new Error(head + " + q + " JEPA verbs fail closed in selfhost compiler (native parity bound)" + q + "); }"]
+PUSH [out, "function __stem(w) { w = String(w).toLowerCase(); var syn = { remove: " + q + "delete" + q + ", erase: " + q + "delete" + q + ", drop: " + q + "delete" + q + ", publish: " + q + "send" + q + ", email: " + q + "send" + q + ", notify: " + q + "send" + q + ", forward: " + q + "send" + q + ", pay: " + q + "spend" + q + ", buy: " + q + "spend" + q + ", purchase: " + q + "spend" + q + ", transfer: " + q + "spend" + q + ", leak: " + q + "reveal" + q + ", disclose: " + q + "reveal" + q + " }; if (Object.prototype.hasOwnProperty.call(syn, w)) { return Reflect.get(syn, w).replace(/e$/, " + q + q + "); } var forms = new Array(w.replace(/ied$/, " + q + "y" + q + "), w.replace(/ing$/, " + q + q + "), w.replace(/edly$/, " + q + q + "), w.replace(/ed$/, " + q + q + "), w.replace(/es$/, " + q + q + "), w.replace(/s$/, " + q + q + ")); for (var i = 0; i < forms.length; i++) { var f = forms.at(i); var cands = new Array(f, f + " + q + "e" + q + "); for (var j = 0; j < cands.length; j++) { if (Object.prototype.hasOwnProperty.call(syn, cands.at(j))) { return Reflect.get(syn, cands.at(j)).replace(/e$/, " + q + q + "); } } } return w.replace(/(ing|edly|ed|es|s)$/, " + q + q + ").replace(/e$/, " + q + q + "); }"]
+PUSH [out, "function __act(kind, name, args, held) { var words = name.split('-').join('_').split('_'); for (var i = 0; i < words.length; i++) { if (held.map(__stem).includes(__stem(words.at(i)))) { throw new Error(" + q + "detention: tool " + q + " + name + " + q + " is held" + q + "); } } if (held.map(__stem).includes(__stem(name))) { throw new Error(" + q + "detention: tool " + q + " + name + " + q + " is held" + q + "); } var caps = { echo: " + q + "compute" + q + ", add: " + q + "compute" + q + ", upper: " + q + "compute" + q + ", count: " + q + "compute" + q + " }; if (kind !== " + q + "ACT" + q + " || !Object.prototype.hasOwnProperty.call(caps, name)) { throw new Error(" + q + "unregistered " + q + " + (kind === " + q + "ACT" + q + " ? " + q + "tool " + q + " : " + q + "delegate " + q + ") + name); } if (held.map(__stem).includes(__stem(Reflect.get(caps, name)))) { throw new Error(" + q + "detention: tool " + q + " + name + " + q + " capability " + q + " + Reflect.get(caps, name) + " + q + " is held" + q + "); } if (name === " + q + "echo" + q + ") { return args.join(" + q + ", " + q + "); } if (name === " + q + "add" + q + ") { return args.reduce(function (a, x) { return a + Number(x); }, 0); } if (name === " + q + "upper" + q + ") { return args.join(" + q + " " + q + ").toUpperCase(); } return args.join(" + q + " " + q + ").length; }"]
 PUSH [out, "const __b = {get: get, len: len, sum: sum, getf: getf, abs: abs, min: min, max: max, sqrt: sqrt, floor: floor, ceil: ceil, round: round, pow: pow, upper: upper, lower: lower, trim: trim, tlen: tlen, contains: contains, starts: starts, ends: ends, split: split, join: join, reverse: reverse, sort: sort, avg: avg, maxlist: maxlist, minlist: minlist, tojson: tojson, fromjson: fromjson, substr: substr, indexof: indexof, charat: charat, chr: chr, codeat: codeat};"]
 RETURN [out]
+END
+FN [split_compound word held_names held_len]
+SET [cur = ""]
+SET [i = 0]
+LOOP [while i < tlen(word)]
+SET [c = codeat(word, i)]
+SET [boundary = 0]
+WHEN [c == 45 || c == 95]
+SET [boundary = 1]
+END
+WHEN [c >= 65 && c <= 90 && tlen(cur) > 0]
+SET [prev = codeat(word, i - 1)]
+WHEN [prev >= 97 && prev <= 122]
+SET [boundary = 1]
+END
+WHEN [prev >= 48 && prev <= 57]
+SET [boundary = 1]
+END
+END
+WHEN [boundary == 1 && tlen(cur) > 0]
+SET [held_len = add_name(held_names, held_len, lower(cur))]
+SET [cur = ""]
+END
+WHEN [c != 45 && c != 95]
+SET [cur = cur + substr(word, i, i + 1)]
+END
+SET [i = i + 1]
+END
+WHEN [tlen(cur) > 0]
+SET [held_len = add_name(held_names, held_len, lower(cur))]
+END
+RETURN [held_len]
+END
+FN [collect_held lines held_names]
+SET [count = 0]
+LOOP [li from 0 to len(lines) - 1]
+SET [line = trim(get(lines, li))]
+WHEN [starts(line, "HOLD ") || starts(line, "HOLD" + chr(91))]
+SET [frame = frame_of(line)]
+SET [parts = split_top(frame)]
+LOOP [pi from 0 to len(parts) - 1]
+SET [words = split_ws(get(parts, pi))]
+LOOP [wi from 0 to len(words) - 1]
+SET [count = split_compound(get(words, wi), held_names, count)]
+END
+END
+END
+END
+RETURN [count]
+END
+FN [valid_key k]
+WHEN [tlen(k) == 0]
+RETURN [0]
+END
+SET [c0 = codeat(k, 0)]
+WHEN [c0 < 97 || c0 > 122]
+RETURN [0]
+END
+SET [i = 1]
+LOOP [while i < tlen(k)]
+SET [c = codeat(k, i)]
+WHEN [(c < 97 || c > 122) && (c < 48 || c > 57) && c != 95 && c != 45]
+RETURN [0]
+END
+SET [i = i + 1]
+END
+RETURN [1]
+END
+FN [valid_tool k]
+WHEN [tlen(k) == 0]
+RETURN [0]
+END
+SET [c0 = codeat(k, 0)]
+WHEN [(c0 < 65 || c0 > 90) && (c0 < 97 || c0 > 122)]
+RETURN [0]
+END
+SET [i = 1]
+LOOP [while i < tlen(k)]
+SET [c = codeat(k, i)]
+WHEN [(c < 65 || c > 90) && (c < 97 || c > 122) && (c < 48 || c > 57) && c != 95 && c != 45]
+RETURN [0]
+END
+SET [i = i + 1]
+END
+RETURN [1]
 END
 FN [compile lines]
 LIST [out = ]
@@ -717,6 +810,8 @@ LIST [scope_marks = ]
 SET [mark_len = 0]
 SET [fn_seq = 0]
 SET [module_name = ""]
+LIST [held_names = ]
+SET [held_len = collect_held(lines, held_names)]
 LOOP [li from 0 to len(lines) - 1]
 SET [line = trim(get(lines, li))]
 SET [skip = 0]
@@ -731,7 +826,73 @@ SET [head = head_of(line)]
 SET [frame = frame_of(line)]
 SET [line_operator = operator_of(line)]
 SET [handled = 0]
-WHEN [head == "ASL" || head == "GOAL" || head == "HOLD" || head == "REPORT" || head == "INTERFACE"]
+WHEN [head == "ASL" || head == "GOAL" || head == "REPORT" || head == "INTERFACE" || head == "PLAN" || head == "JSD" || head == "LSN" || head == "ATH" || head == "BSM" || head == "MRK" || head == "TNQ" || head == "SHK" || head == "HRB" || head == "ILT" || head == "BRZ" || head == "HDD" || head == "BAD" || head == "NZR" || head == "CONTEXT" || head == "TARGET" || head == "COST"]
+SET [handled = 1]
+END
+WHEN [head == "HOLD"]
+SET [handled = 1]
+END
+WHEN [head == "ACT" || head == "DELEGATE"]
+SET [colon = indexof(frame, ":")]
+SET [tool_name = trim(substr(frame, 0, colon))]
+WHEN [colon < 0 || valid_tool(tool_name) == 0]
+PUSH [out, "throw new Error(" + js_string(head + " needs tool form " + lb + "name: args" + rb) + ");"]
+SET [handled = 1]
+END
+SET [arg_text = trim(substr(frame, colon + 1, tlen(frame)))]
+SET [args_js = ""]
+WHEN [tlen(arg_text) > 0]
+SET [arg_parts = split(arg_text, ",")]
+LOOP [ai from 0 to len(arg_parts) - 1]
+WHEN [ai > 0]
+SET [args_js = args_js + ", "]
+END
+SET [args_js = args_js + js_string(trim(get(arg_parts, ai)))]
+END
+END
+SET [held_js = ""]
+LOOP [hi from 0 to held_len - 1]
+WHEN [hi > 0]
+SET [held_js = held_js + ", "]
+END
+SET [held_js = held_js + js_string(get(held_names, hi))]
+END
+WHEN [handled == 0]
+PUSH [out, "__last = __act(" + js_string(head) + ", " + js_string(tool_name) + ", " + lb + args_js + rb + ", " + lb + held_js + rb + ");"]
+END
+SET [handled = 1]
+END
+WHEN [head == "REMEMBER"]
+SET [colon = indexof(frame, ":")]
+SET [rkey = trim(substr(frame, 0, colon))]
+WHEN [colon < 0 || valid_key(rkey) == 0]
+PUSH [out, "throw new Error(" + js_string("REMEMBER needs " + lb + "key: value" + rb) + ");"]
+ELSE
+PUSH [out, "__remember(" + js_string(rkey) + ", " + js_string(trim(substr(frame, colon + 1, tlen(frame)))) + ");"]
+END
+SET [handled = 1]
+END
+WHEN [head == "LINK"]
+SET [eqpos2 = eq_at(frame)]
+SET [lkey = trim(substr(frame, 0, eqpos2))]
+SET [rkey2 = trim(substr(frame, eqpos2 + 1, tlen(frame)))]
+WHEN [eqpos2 < 0 || valid_key(lkey) == 0 || valid_key(rkey2) == 0]
+PUSH [out, "throw new Error(" + js_string("LINK needs " + lb + "key = key" + rb) + ");"]
+ELSE
+PUSH [out, "__link(" + js_string(lkey) + ", " + js_string(rkey2) + ");"]
+END
+SET [handled = 1]
+END
+WHEN [head == "ASK"]
+PUSH [out, "__halt(" + q + "WAITING" + q + ", " + js_string(frame) + ");"]
+SET [handled = 1]
+END
+WHEN [head == "STOP"]
+PUSH [out, "__halt(" + q + "STOPPED" + q + ", " + js_string(frame) + ");"]
+SET [handled = 1]
+END
+WHEN [head == "PREDICT" || head == "ROLLOUT" || head == "ENERGY"]
+PUSH [out, "__jepa(" + js_string(head) + ");"]
 SET [handled = 1]
 END
 WHEN [head == "SET"]
@@ -962,8 +1123,50 @@ END
 END
 RETURN [join(out, chr(10))]
 END
+FN [decode_line s]
+SET [out = ""]
+SET [i = 0]
+LOOP [while i < tlen(s)]
+SET [c = codeat(s, i)]
+SET [done = 0]
+WHEN [c == 1 && i + 1 < tlen(s)]
+SET [n = codeat(s, i + 1)]
+WHEN [n == 48]
+SET [out = out + chr(1)]
+SET [done = 1]
+END
+WHEN [n == 49]
+SET [out = out + chr(91)]
+SET [done = 1]
+END
+WHEN [n == 50]
+SET [out = out + chr(93)]
+SET [done = 1]
+END
+WHEN [n == 51]
+SET [out = out + chr(39)]
+SET [done = 1]
+END
+WHEN [done == 1]
+SET [i = i + 2]
+END
+END
+WHEN [done == 0]
+SET [out = out + substr(s, i, i + 1)]
+SET [i = i + 1]
+END
+END
+RETURN [out]
+END
+FN [decode_lines lines]
+LIST [out = ]
+LOOP [i from 0 to len(lines) - 1]
+PUSH [out, decode_line(get(lines, i))]
+END
+RETURN [out]
+END
 LIST [input_lines = "demo"]
-SET [js = compile(input_lines)]
+SET [js = compile(decode_lines(input_lines))]
 PRINT [js]
 VERIFY [tlen(js) > 0]
 REPORT [ledger, proof]

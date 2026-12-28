@@ -12,6 +12,7 @@ const USAGE="jerusalem [--run] <program-file> [--import-dir <dir>]\n"+
   "native: jerusalem --native <program-file> -o <binary> [--force]\n"+
   "native full runtime: jerusalem --native-full <program-file> -o <binary> [--force] [--import-dir <dir>]\n"+
   "build runtime: jerusalem --build-runtime -o <binary> [--force]\n"+
+  "build compiler: jerusalem --build-compiler -o <binary> [--force]\n"+
   "learn: jerusalem --tutorials | --examples\n"+
   "tools: format lint debug lsp completions explain (library API)\n"+
   "doctor: jerusalem --doctor <program-file>\n"+
@@ -53,7 +54,7 @@ if(args[0]==="--tutorials"||args[0]==="--examples"){
   }catch{console.error(`error: ${rel} not shipped here`);process.exit(2);}
   process.exit(0);
 }
-if(args[0]==="--build-runtime"){
+if(args[0]==="--build-runtime"||args[0]==="--build-compiler"){
   let out=null,force=false;
   const rest=args.slice(1);
   for(let i=0;i<rest.length;i++){
@@ -61,11 +62,14 @@ if(args[0]==="--build-runtime"){
     else if(rest[i]==="--force")force=true;
     else usageError("unexpected extra arguments");
   }
-  if(!out)usageError("missing -o <binary> after --build-runtime");
+  if(!out)usageError(`missing -o <binary> after ${args[0]}`);
   try{
-    const {buildNativeRuntime}=await import("./native.mjs");
-    const r=await buildNativeRuntime(out,{force});
-    console.log("NATIVE_RUNTIME:",r.outFile);
+    const native=await import("./native.mjs");
+    const build=args[0]==="--build-compiler"
+      ?native.buildNativeCompiler:native.buildNativeRuntime;
+    const r=await build(out,{force});
+    console.log(args[0]==="--build-compiler"
+      ?"NATIVE_COMPILER:":"NATIVE_RUNTIME:",r.outFile);
     console.log("COMPILE_MS:",r.compileMs.toFixed(1),
       "FLAGS:",r.flagsUsed.join(" "));
   }catch(e){console.error(`error: ${e.message}`);process.exit(1);}

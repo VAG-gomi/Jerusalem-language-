@@ -1,4 +1,5 @@
-/* Jerusalem native runtime (v0.47): own executable, no Node.
+/* Jerusalem native runtime + compiler driver (v0.48): own
+ * executable, no Node.
  *
  * A C interpreter for the Jerusalem language mirroring the JS
  * reference runtime (src/runtime.mjs) observable semantics:
@@ -824,8 +825,14 @@ static void program_push(Program *p, Line l) {
   p->lines[p->n++] = l;
 }
 static char *trim_dup(const char *s, size_t n) {
-  while (n && isspace((unsigned char)*s)) { s++; n--; }
-  while (n && isspace((unsigned char)s[n-1])) n--;
+  int adv;
+  while (n && js_ws_byte(s, &adv) && (size_t)adv <= n) { s += adv; n -= (size_t)adv; }
+  while (n) {
+    size_t k = n - 1;
+    while (k && ((unsigned char)s[k] & 0xC0) == 0x80) k--;
+    if (js_ws_byte(s + k, &adv) && k + (size_t)adv == n) n = k;
+    else break;
+  }
   return astrndup(s, n);
 }
 /* splitTop: comma split at paren depth 0 outside quotes (JS mirror) */
@@ -1453,7 +1460,7 @@ static int validate_program(Program *prog, char **reason, StrSet *held, char **s
     if (!strcmp(L[i].head, "REPORT")) has_report = 1;
   }
   if (!has_goal) FAIL(astrdup("GOAL required"));
-  if (!has_report) FAIL(astrdup("REPORT required"));
+  if (!has_report && strcmp(L[n-1].head, "STOP")) FAIL(astrdup("REPORT required"));
   if (strcmp(L[n-1].head, "REPORT") && strcmp(L[n-1].head, "STOP"))
     FAIL(astrdup("REPORT or STOP must be last"));
   {
@@ -1767,14 +1774,15 @@ static void env_set(Env *e, const char *name, Value v) {
   int i = env_index(e, name);
   if (i >= 0) { e->vals[i] = v; return; }
   if (e->len == e->cap) {
-    int cap = e->cap ? e->cap * 2 : 16;
+    int cap = e->cap ? e->cap * 2 : 8;
     char **names = aalloc(sizeof(char*) * (size_t)cap);
     Value *vals = aalloc(sizeof(Value) * (size_t)cap);
     if (e->names) { memcpy(names, e->names, sizeof(char*) * (size_t)e->len);
                     memcpy(vals, e->vals, sizeof(Value) * (size_t)e->len); }
     e->names = names; e->vals = vals; e->cap = cap;
   }
-  e->names[e->len] = astrdup(name); e->vals[e->len] = v; e->len++;
+  e->names[e->len] = (char *)name; /* arena-lived, no dup */
+  e->vals[e->len] = v; e->len++;
 }
 static int env_has(Env *e, const char *name) {
   if (env_index(e, name) >= 0) return 1;
@@ -1794,11 +1802,13 @@ static Value env_get(Env *e, const char *name) {
 static Program *g_prog;
 static int *g_match, *g_else;
 static long long g_steps = 0, g_max_steps = 1000000;
+static int g_max_steps_explicit = 0;
 static int g_fn_depth = 0;
 static char *g_status, *g_reason;
 static Value g_last;
 static char *g_prev_hash;
 static long long g_trace_count = 0;
+static int g_trace_none = 0; /* compile mode: JS host mirror traceMode none */
 static List *g_output;
 typedef struct { char *tool; char **args; int nargs; Value result; } ToolResult;
 static ToolResult *g_results; static int g_nresults = 0, g_results_cap = 0;
@@ -1814,7 +1824,7 @@ static double g_cost_budget; static int g_has_cost = 0;
 static char g_prev_buf[65];
 /* noinline: 4KB compose buffer must not inflate exec_range's
  * recursive frame */
-__attribute__((noinline)) static void record_line(Line *l, const char *result) {
+__attribute__((noinline)) static void record_line_impl(Line *l, const char *result) {
   /* proof-per-line is the interpreter hot cost (JS pays it too):
    * manual compose, no snprintf/alloc on the common path */
   char stack_buf[4096];
@@ -1842,6 +1852,10 @@ __attribute__((noinline)) static void record_line(Line *l, const char *result) {
   g_prev_hash = g_prev_buf;
   g_trace_count++;
 }
+
+/* trace-none must not evaluate the result expression either:
+ * display_value(growing list) per PUSH is O(n^2) arena retention */
+#define record_line(l, r) do { if (!g_trace_none) record_line_impl(l, r); } while (0)
 
 /* ---------- expression evaluation ---------- */
 static Value eval_expr(Expr *e, Env *env);
@@ -1947,7 +1961,11 @@ static Value eval_expr(Expr *e, Env *env) {
     case X_CALL: {
       Value callee = resolve_callee(e->l, env);
       if (g_err) return vnull();
-      Value *args = aalloc(sizeof(Value) * (size_t)(e->nargs ? e->nargs : 1));
+      /* stack args: arena is never freed, per-call arg arrays were
+       * a major arena cost in compiler self-compile */
+      Value stack_args[16];
+      Value *args = e->nargs <= 16 ? stack_args
+        : aalloc(sizeof(Value) * (size_t)e->nargs);
       for (int i = 0; i < e->nargs; i++) {
         args[i] = eval_expr(e->args[i], env);
         if (g_err || g_halt_signal) return vnull();
@@ -2726,7 +2744,9 @@ typedef struct {
   char *var; double cur, end; char *expr;
 } LoopState;
 static int exec_range(int start, int end, Env *env, Rec *module_rec) {
-  LoopState *loops = aalloc(sizeof(LoopState) * (size_t)(g_prog->n ? g_prog->n : 1));
+  /* range-sized: program-sized here cost ~84KB arena per FN call
+   * and made native self-compile exceed the memory cap */
+  LoopState *loops = aalloc(sizeof(LoopState) * (size_t)(end > start ? end - start : 1));
   int pc = start;
   while (pc < end) {
     if (++g_steps > g_max_steps) {
@@ -2915,7 +2935,7 @@ static int exec_range(int start, int end, Env *env, Rec *module_rec) {
       pc = g_match[pc] + 1;
       continue;
     } else if (!strcmp(head, "LOOP")) {
-      LoopState *st = &loops[pc];
+      LoopState *st = &loops[pc - start];
       if (!st->active) {
         char *var, *from, *to, *expr;
         if (match_loop_counted(l->frame, &var, &from, &to)) {
@@ -2951,7 +2971,7 @@ static int exec_range(int start, int end, Env *env, Rec *module_rec) {
     } else if (!strcmp(head, "END")) {
       int open = g_match[pc];
       if (!strcmp(g_prog->lines[open].head, "LOOP")) {
-        LoopState *st = &loops[open];
+        LoopState *st = &loops[open - start];
         if (st->active && st->kind == 1) {
           st->cur += 1;
           env_set(env, st->var, vnum(st->cur));
@@ -3150,6 +3170,9 @@ static int exec_range(int start, int end, Env *env, Rec *module_rec) {
 }
 
 /* ---------- imports (declaration-only, containment) ---------- */
+#ifndef JERUSALEM_COMPILER_EMBEDDED
+static const char *EMBEDDED_COMPILER_SOURCE = NULL;
+#endif
 #ifndef JERUSALEM_EMBEDDED
 static const char *EMBEDDED_SOURCE = NULL;
 static const char *EMBEDDED_IMPORT_NAMES[] = {NULL};
@@ -3299,7 +3322,15 @@ static Program *expand_imports(Program *prog, StrSet *seen, char **err) {
     next_seen = copy;
     Program *expanded = expand_imports(imported, &next_seen, err);
     if (!expanded) return NULL;
-    for (int j = 0; j < expanded->n; j++) program_push(out, expanded->lines[j]);
+    for (int j = 0; j < expanded->n; j++) {
+      Line *el = &expanded->lines[j];
+      /* imported declarations do not govern the importing program
+       * (reference held set comes from the original program only) */
+      if (!strcmp(el->head,"ASL") || !strcmp(el->head,"GOAL") ||
+          !strcmp(el->head,"HOLD") || !strcmp(el->head,"SHK") ||
+          !strcmp(el->head,"TNQ") || !strcmp(el->head,"JSD")) continue;
+      program_push(out, *el);
+    }
   }
   return out;
 }
@@ -3419,13 +3450,128 @@ static void print_result(RunResult *rr) {
   if (rr->reason) printf("REASON: %s\n", rr->reason);
 }
 
+
+/* ---------- Jerusalem-written compiler driver (v0.48) ----------
+ * Parsing/compiling decisions are made by selfhost/full.jerusalem
+ * (a Jerusalem program). This C driver only: gates the input
+ * (same validator), expands declaration-only imports, feeds the
+ * expanded lines to the compiler program as input_lines, runs it
+ * on this native interpreter (no Node), and prints the emitted
+ * JavaScript raw to stdout. Compiler source is embedded in a
+ * buildNativeCompiler binary, or loaded from selfhost/ beside
+ * the runtime binary / cwd / $JERUSALEM_COMPILER for --compile. */
+static void encode_line_sb(StrBuf *sb, const char *line) {
+  /* escape encoding mirror of src/selfhost.mjs encodeLine:
+   * char 1 introduces a code: 0=literal char1, 1=[, 2=], 3=' */
+  sb_putc(sb, '\'');
+  for (const char *q = line; *q; q++) {
+    char c = *q;
+    if (c == 1) { sb_putc(sb, 1); sb_putc(sb, '0'); }
+    else if (c == '[') { sb_putc(sb, 1); sb_putc(sb, '1'); }
+    else if (c == ']') { sb_putc(sb, 1); sb_putc(sb, '2'); }
+    else if (c == '\'') { sb_putc(sb, 1); sb_putc(sb, '3'); }
+    else sb_putc(sb, c);
+  }
+  sb_putc(sb, '\'');
+}
+static char *load_compiler_source(void) {
+  if (EMBEDDED_COMPILER_SOURCE) return astrdup(EMBEDDED_COMPILER_SOURCE);
+  const char *env = getenv("JERUSALEM_COMPILER");
+  char *candidates[4]; int nc = 0;
+  if (env && env[0]) candidates[nc++] = astrdup(env);
+  char *ed = exe_dir();
+  candidates[nc++] = path_join(ed, "../selfhost/full.jerusalem");
+  candidates[nc++] = path_join(ed, "selfhost/full.jerusalem");
+  candidates[nc++] = astrdup("selfhost/full.jerusalem");
+  for (int i = 0; i < nc; i++) {
+    char *text = read_entire_file(candidates[i]);
+    if (text) return text;
+  }
+  return NULL;
+}
+static int run_compile_mode(const char *text) {
+  char *perr = NULL;
+  Program *prog = parse_program(text, &perr);
+  if (!prog) { fprintf(stderr, "REPAIR: %s\n", perr); return 1; }
+  StrSet held = {0}; char *reason = NULL, *source = NULL;
+  if (!validate_program(prog, &reason, &held, &source)) {
+    fprintf(stderr, "REPAIR: %s\n", reason); return 1;
+  }
+  char *expand_err = NULL;
+  StrSet seen = {0};
+  Program *expanded = expand_imports(prog, &seen, &expand_err);
+  if (!expanded) { fprintf(stderr, "FAIL: %s\n", expand_err); return 1; }
+  {
+    StrSet held2 = {0}; char *reason2 = NULL, *source2 = NULL;
+    if (!validate_program(expanded, &reason2, &held2, &source2)) {
+      fprintf(stderr, "FAIL: gate blocked: %s\n", reason2); return 1;
+    }
+  }
+  char *compiler = load_compiler_source();
+  if (!compiler) {
+    fprintf(stderr, "error: compiler source not found "
+      "(selfhost/full.jerusalem; set JERUSALEM_COMPILER)\n");
+    return 2;
+  }
+  /* encoded expanded lines, one Jerusalem string expr per line */
+  StrBuf enc; sb_init(&enc);
+  for (int i = 0; i < expanded->n; i++) {
+    Line *l = &expanded->lines[i];
+    StrBuf line; sb_init(&line);
+    sb_puts(&line, l->head);
+    if (l->op) { sb_putc(&line, ' '); sb_putc(&line, l->op); }
+    if (l->depth) { sb_puts(&line, " @"); sb_putc(&line, l->depth); }
+    sb_puts(&line, " ["); sb_puts(&line, l->frame); sb_putc(&line, ']');
+    if (i) sb_puts(&enc, ", ");
+    encode_line_sb(&enc, line.buf);
+  }
+  /* splice into compiler program at the input_lines marker */
+  StrBuf prog_sb; sb_init(&prog_sb);
+  int replaced = 0;
+  const char *q = compiler;
+  while (*q) {
+    const char *eol = strchr(q, '\n');
+    size_t len = eol ? (size_t)(eol - q) : strlen(q);
+    if (len >= sizeof("LIST [input_lines =") - 1 &&
+        !strncmp(q, "LIST [input_lines =", sizeof("LIST [input_lines =") - 1)) {
+      sb_puts(&prog_sb, "LIST [input_lines = ");
+      sb_puts(&prog_sb, enc.buf);
+      sb_puts(&prog_sb, "]\n");
+      replaced = 1;
+    } else {
+      sb_putn(&prog_sb, q, len);
+      sb_putc(&prog_sb, '\n');
+    }
+    if (!eol) break;
+    q = eol + 1;
+  }
+  if (!replaced) {
+    fprintf(stderr, "error: self compiler input marker missing\n");
+    return 2;
+  }
+  if (!g_max_steps_explicit && g_max_steps < 50000000)
+    g_max_steps = 50000000;
+  g_trace_none = 1;
+  RunResult rr = run_program(prog_sb.buf);
+  if (strcmp(rr.status, "DONE") || !g_output || g_output->len < 1 ||
+      g_output->items[0].t != V_STR) {
+    fprintf(stderr, "FAIL: self compiler %s %s (steps %lld arena %zu)\n", rr.status,
+            rr.reason ? rr.reason : "", g_steps, g_arena_bytes);
+    return 1;
+  }
+  printf("%s\n", g_output->items[0].str);
+  return 0;
+}
+
 #ifndef JERUSALEM_VERSION
-#define JERUSALEM_VERSION "0.47.0"
+#define JERUSALEM_VERSION "0.48.0"
 #endif
 static const char *USAGE =
   "jerusalem-native [--run] <program-file> [--import-dir <dir>] "
   "[--files-dir <dir>] [--max-steps <n>]\n"
   "check: jerusalem-native --check <program-file>\n"
+  "compile: jerusalem-native --compile <program-file> "
+  "[--import-dir <dir>] (Jerusalem-written compiler, JS to stdout)\n"
   "version: jerusalem-native --version";
 int main(int argc, char **argv) {
   atexit(arena_free_all);
@@ -3435,7 +3581,7 @@ int main(int argc, char **argv) {
     if (mb >= 16 && mb <= 4096) ARENA_CAP = (size_t)mb * 1024 * 1024;
   }
   const char *file = NULL;
-  int check_mode = 0;
+  int check_mode = 0, compile_mode = 0, run_mode = 0;
   for (int i = 1; i < argc; i++) {
     const char *a = argv[i];
     if (!strcmp(a, "--help") || !strcmp(a, "-h")) {
@@ -3445,9 +3591,11 @@ int main(int argc, char **argv) {
       printf("jerusalem-native %s\n", JERUSALEM_VERSION);
       return 0;
     } else if (!strcmp(a, "--run")) {
-      continue;
+      run_mode = 1;
     } else if (!strcmp(a, "--check")) {
       check_mode = 1;
+    } else if (!strcmp(a, "--compile")) {
+      compile_mode = 1;
     } else if (!strcmp(a, "--import-dir") && i + 1 < argc) {
       g_import_dir = argv[++i];
     } else if (!strcmp(a, "--files-dir") && i + 1 < argc) {
@@ -3459,7 +3607,7 @@ int main(int argc, char **argv) {
         fprintf(stderr, "error: --max-steps needs a non-negative integer\nusage: %s\n", USAGE);
         return 2;
       }
-      g_max_steps = v;
+      g_max_steps = v; g_max_steps_explicit = 1;
     } else if (a[0] == '-' && a[1]) {
       fprintf(stderr, "error: unknown option %s\nusage: %s\n", a, USAGE);
       return 2;
@@ -3511,11 +3659,23 @@ int main(int argc, char **argv) {
         if (all) { g_import_dir = candidates[c]; break; }
       }
     }
-  } else if (EMBEDDED_SOURCE) {
+  } else if (EMBEDDED_SOURCE && !compile_mode &&
+             !EMBEDDED_COMPILER_SOURCE) {
     text = EMBEDDED_SOURCE;
   } else {
     fprintf(stderr, "error: missing program file\nusage: %s\n", USAGE);
     return 2;
+  }
+  if ((compile_mode || EMBEDDED_COMPILER_SOURCE) && (check_mode || run_mode)) {
+    fprintf(stderr, "error: compile mode cannot combine with --check/--run\nusage: %s\n", USAGE);
+    return 2;
+  }
+  if (compile_mode || EMBEDDED_COMPILER_SOURCE) {
+    if (!file) {
+      fprintf(stderr, "error: missing program file\nusage: %s\n", USAGE);
+      return 2;
+    }
+    return run_compile_mode(text);
   }
   if (check_mode) {
     char *perr = NULL;

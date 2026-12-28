@@ -1,4 +1,4 @@
-// Full native runtime (v0.47): own executable, no Node.
+// Full native runtime + compiler (v0.48): own executable, no Node.
 //
 // native/jerusalem.c is a C interpreter mirroring the JS reference
 // runtime observable semantics (ASL gate, HOLD detention at the
@@ -218,4 +218,38 @@ export async function buildNativeProgram(text,outFile,
   return {...r,route:"native-standalone",version:PACKAGE_VERSION,
     imports:[...resolveImports(text,importDir).keys()],
     bound:NATIVE_RUNTIME.bound};
+}
+
+// Jerusalem-written compiler as a standalone native executable
+// (v0.48): embeds selfhost/full.jerusalem; the binary gates and
+// import-expands its input file, feeds lines to the Jerusalem
+// compiler program running on the native interpreter, and prints
+// emitted JavaScript raw to stdout. No Node at run time; a C
+// compiler is needed at build time only. ACT in compiled output
+// is limited to built-in demo tools; JEPA verbs fail closed.
+export function compileNativeCompilerSource(){
+  const compiler=fs.readFileSync(
+    path.join(ROOT,"selfhost","full.jerusalem"),"utf8");
+  if(compiler.includes("\0"))
+    throw new Error("compiler source contains NUL byte");
+  return `/* Jerusalem native compiler (v${PACKAGE_VERSION}):
+ * selfhost/full.jerusalem embedded; compiler decisions are made
+ * by the Jerusalem program, C driver only gates/feeds/prints. */
+#include <stddef.h>
+#define JERUSALEM_COMPILER_EMBEDDED 1
+static const char *EMBEDDED_COMPILER_SOURCE = ${cString(compiler)};
+#include "jerusalem.c"
+`;
+}
+export async function buildNativeCompiler(outFile,
+  {force=false,cc="cc",flags=["-O2","-std=c11"],timeoutMs=60000}={}){
+  checkCc(cc,flags);
+  checkOutFile(outFile,force);
+  const cSource=compileNativeCompilerSource();
+  const r=await compileTo(cSource,outFile,
+    {cc,flags,timeoutMs,includeDir:path.dirname(NATIVE_RUNTIME_C)});
+  return {...r,route:"native-compiler",version:PACKAGE_VERSION,
+    bound:"Jerusalem-written compiler embedded, no Node at run "+
+      "time; C compiler at build time only; ACT demo tools only, "+
+      "JEPA verbs fail closed; autonomy/production UNKNOWN"};
 }

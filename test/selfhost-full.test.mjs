@@ -27,12 +27,12 @@ test("bootstrap: compiler compiles itself, byte-identical JS",async()=>{
   }
 });
 
-test("selfhost bounds: gate rejects, unsupported head throws",async()=>{
+test("selfhost bounds: gate rejects, raw IMPORT throws (driver expands)",async()=>{
   await assert.rejects(()=>compileWithSelfhost("PRINT [1]"),/gate blocked/);
-  const act=`ASL [creator: t]\nGOAL [t]\nHOLD [delete]\nACT [echo: hi]\nVERIFY [true]\nREPORT [ledger, proof]`;
-  const js=await compileWithSelfhost(act);
-  assert.match(js,/selfhost unsupported head ACT/);
-  await assert.rejects(()=>runWithSelfhost(act),/unsupported head ACT/);
+  const imp=`ASL [creator: t]\nGOAL [t]\nHOLD [delete]\nIMPORT [math]\nPRINT [1]\nREPORT [ledger, proof]`;
+  const js=await compileWithSelfhost(imp);
+  assert.match(js,/selfhost unsupported head IMPORT/);
+  await assert.rejects(()=>runWithSelfhost(imp),/unsupported head IMPORT/);
 });
 
 test("string builtins parity interpreter vs JS codegen",async()=>{

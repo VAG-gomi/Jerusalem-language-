@@ -67,20 +67,25 @@ Invalid programs execute nothing. External text cannot command action.
 - Signed package manager with dependencies and remote registry
 - Formatter, linter, REPL, debugger, editor syntax, LSP core
 - Self-hosting body in selfhost/: checker, parsers, compiler and
-  interpreter written in Jerusalem; selfhost/full.jerusalem is a
-  Jerusalem-written parser+compiler to JavaScript for the programming
-  core (src/selfhost.mjs compileWithSelfhost/bootstrapSelfhost),
-  parity-proven on a frozen 8-program corpus (hash-locked) and
-  bootstrap-proven: it compiles itself to byte-identical JS.
-  Bounds: subset only (no ACT/IMPORT/MODULE/JEPA lines), seed still
-  runs on Node, not a native no-Node binary
+  interpreter written in Jerusalem; selfhost/full.jerusalem is the
+  complete Jerusalem-written parser+compiler to JavaScript (all
+  grammar heads: programming core, declarations, REMEMBER/LINK,
+  ACT demo tools with HOLD detention, ASK/STOP halt; JEPA verbs
+  fail closed, IMPORT expanded by the driver).
+  `jerusalem --build-compiler -o jerusalem-compiler` builds it as
+  a standalone native executable (no Node): it gates, expands
+  imports, compiles to JS on stdout, compiles itself
+  byte-identical to the JS-hosted compiler, and stage-2 bootstrap
+  output is byte-identical on the frozen corpus (NATIVE.md).
+  Bounds: C compiler at build time only, ACT host/file tools and
+  DELEGATE fail closed in compiled output
 
 ## Scores
 
 Measured, reproduce with the commands in SCORES.md:
 
-- Version 0.47.0, tests 320/320, std 110 modules
-- Native runtime v0.47: `native/jerusalem.c` own executable, no Node; `jerusalem --build-runtime -o jerusalem-native`, `jerusalem --native-full <file> -o <binary>` standalone embedded program+imports; proof values match JS runtime (parity-tested); startup ~2.4ms vs JS CLI ~99ms, interpreter 3-4x JS interpreter; bounds in NATIVE.md (arena/no GC, built-in ACT tools only, JEPA verbs fail closed)
+- Version 0.48.0, tests 328/328, std 110 modules
+- Native compiler v0.48: Jerusalem-written compiler as native executable, bootstrap byte-identical; native runtime v0.47: `native/jerusalem.c` own executable, no Node; `jerusalem --build-runtime -o jerusalem-native`, `jerusalem --native-full <file> -o <binary>` standalone embedded program+imports; proof values match JS runtime (parity-tested); startup ~2.4ms vs JS CLI ~99ms, interpreter 3-4x JS interpreter; bounds in NATIVE.md (arena/no GC, built-in ACT tools only, JEPA verbs fail closed)
 - Ecosystem v0.46: `jerusalem init <dir>` scaffold, tutorials/ six runnable lessons, examples/cookbook/ verified programs, packages/greet+shopmath first-party (publish->install->IMPORT tested, cannot-act), `jerusalem --native <file> -o <binary>`, ECOSYSTEM.md map. Bound: inside ecosystem complete; outside users/third-party packages/production UNKNOWN
 - Autonomous investigator: investigateAutonomously selects its own domain+invariant round-by-round from a coverage map (UCB exploration/novelty/exploitation), clues/steering rejected; budget-480 seed-71 run 0 findings UNKNOWN map, follow-up budget-240 selected the one unsearched domain (package) first from prior coverage. Bound: invariant catalogue/families human-designed, strong autonomous discovery still UNKNOWN
 - Investigator 13 domains (parity, HOLD, proof, MCP/delegate, import, concurrency, resource, JEPA, package, host/deep, live MCP, browser, registry); external Muse Council/Runtime ranking (not shipped in this repo/npm): suggestion → proof → pass/fail → rank PASS only → take top, fail discarded

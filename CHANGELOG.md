@@ -1,5 +1,43 @@
 # Changelog
 
+## v0.48.0 — 2026-12-28
+Complete Jerusalem-written compiler + native compiler
+executable. selfhost/full.jerusalem now handles every grammar
+head: programming core, declarations (roots/PLAN/CONTEXT/
+TARGET/COST), REMEMBER/LINK memory, ACT built-in demo tools
+(echo/add/upper/count) with HOLD detention in emitted JS,
+ASK/STOP halt, PREDICT/ROLLOUT/ENERGY fail-closed (native
+parity bound); IMPORT expanded by the driver (declaration-only,
+containment) before compilation. jerusalem --build-compiler
+-o jerusalem-compiler embeds the Jerusalem compiler in a
+standalone native binary (no Node): gates input (invalid emits
+no JS), expands imports, prints emitted JS raw;
+jerusalem-native --compile does the same from selfhost/.
+Bootstrap proof tested: native compiler output on frozen
+8-program corpus and on full.jerusalem itself byte-identical
+to JS-hosted self compiler; stage-2 byte-identical corpus JS;
+native self-compile ~2.6s. Placeholder input encoding +
+decode_lines (chr-join encoding retained O(n^2) arena copies);
+compile mode trace-none (JS host mirror); exec_range loop
+state range-sized (program-sized cost ~84KB arena per FN call
+and blocked native self-compile); env names not duplicated.
+Bug fixed: STOP was unreachable (validator required REPORT and
+forbade anything after STOP) in JS/native/browser validators.
+Bounds: C compiler at build time only; ACT host/file tools and
+DELEGATE fail closed in compiled output; JEPA verbs fail
+closed; scores unchanged 46/60; autonomy/production UNKNOWN.
+Independent Council refuter hunt (6 REAL + 4 EDGE confirmed, ~65
+differential cases, controls PASS) fixed before release: compound/
+camelCase HOLD detention, retroactive HOLD, REMEMBER/LINK last +
+form validation, control-char escape encoding, imported HOLD
+divergence, native arena wall (stack call args; 2,000-SET program
+and self-compile inside cap), NBSP trim, CLI compile/check mode
+confusion, malformed ACT error. Bounds kept: ACT demo tools only,
+DELEGATE/host tools and JEPA verbs fail closed, ASK/STOP halt via
+runCompiledJs sentinel (emitted JS not standalone-runnable for
+halt output), NUL byte native bound, scores unchanged 46/60.
+Tests 328/328.
+
 ## v0.47.0 — 2026-12-28
 Full native runtime: native/jerusalem.c single-file C
 interpreter, own executable, no Node at run time. Mirrors JS

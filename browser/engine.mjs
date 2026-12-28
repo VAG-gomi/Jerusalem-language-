@@ -186,7 +186,7 @@ function gate(source) {
   for (const once of ["ASL", "GOAL", "REPORT"])
     if (heads.filter(h => h === once).length > 1) fail(`duplicate ${once}`);
   if (!heads.includes("GOAL")) fail("GOAL required");
-  if (!heads.includes("REPORT")) fail("REPORT required");
+  if (!heads.includes("REPORT") && heads[heads.length-1] !== "STOP") fail("REPORT required");
   if (heads[heads.length - 1] !== "REPORT" && heads[heads.length - 1] !== "STOP")
     fail("REPORT or STOP must be last");
   const src = (lines[0].frame.split(":")[0] || "").trim().toLowerCase();

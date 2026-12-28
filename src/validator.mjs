@@ -54,7 +54,7 @@ export function validate(text){
   for(const once of ["ASL","GOAL","REPORT"])
     if(heads.filter(h=>h===once).length>1)return fail(`duplicate ${once}`);
   if(!heads.includes("GOAL"))return fail("GOAL required");
-  if(!heads.includes("REPORT"))return fail("REPORT required");
+  if(!heads.includes("REPORT")&&heads[heads.length-1]!=="STOP")return fail("REPORT required");
   if(heads[heads.length-1]!=="REPORT"&&heads[heads.length-1]!=="STOP")return fail("REPORT or STOP must be last");
   const src=(L[0].frame.split(":")[0]||"").trim().toLowerCase();
   if(!SOURCES.includes(src))return fail(`ASL source must be one of ${SOURCES.join("/")}`);

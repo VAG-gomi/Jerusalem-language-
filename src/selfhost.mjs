@@ -16,20 +16,29 @@ import {FROZEN_CORPUS,FROZEN_CORPUS_SHA256} from "../selfhost/corpus.mjs";
 // program as its input), emits JS which when executed produces
 // byte-identical JS for that corpus program as the stage-1 compile.
 //
-// Honest subset bounds: ASL/GOAL/HOLD/REPORT/INTERFACE declarations,
-// SET, PRINT, LIST, PUSH, SETAT, RECORD, SETF, WHEN/ELSE, LOOP
-// counted+while, FN/RETURN (nested, conditional, in MODULE),
-// top-level MODULE, VERIFY (expression/last/contains forms). No
-// ACT/DELEGATE/IMPORT/JEPA/agent lines (unsupported heads emit a
-// throw). Expressions are parsed by the Jerusalem compiler itself
+// Complete head coverage (v0.48): every grammar head is handled
+// by the Jerusalem compiler — programming core, declarations,
+// REMEMBER/LINK memory, ACT built-in demo tools with HOLD
+// detention (echo/add/upper/count; host/file tools and DELEGATE
+// fail closed unregistered), ASK/STOP halt, JEPA
+// CONTEXT/TARGET/COST declarations with PREDICT/ROLLOUT/ENERGY
+// fail-closed (native parity bound). IMPORT is expanded by the
+// driver (native --compile / buildNativeCompiler) before the
+// compiler sees lines; a raw IMPORT line reaching the compiler
+// emits an explicit unsupported-head throw. Expressions are
+// parsed by the Jerusalem compiler itself
 // and emitted through strict helpers: no host identifier, field or
 // operator passthrough (eval/globalThis/constructor cannot leak),
 // exact arity, integer indices, strict arithmetic, single
 // namespace with renamed slots. Seed still runs on Node: this is
 // self parse/compile parity, not a native no-Node binary.
 export const SELFHOST_SUBSET = Object.freeze([
-  "ASL","GOAL","HOLD","REPORT","SET","PRINT","LIST","PUSH","SETAT",
-  "RECORD","SETF","WHEN","ELSE","LOOP","END","FN","RETURN","VERIFY","MODULE","INTERFACE"]);
+  "ASL","JSD","LSN","ATH","BSM","MRK","TNQ","SHK","HRB","ILT","BRZ",
+  "HDD","BAD","NZR","GOAL","PLAN","ACT","ASK","HOLD","LINK","VERIFY",
+  "REPORT","REMEMBER","DELEGATE","STOP","CONTEXT","TARGET","PREDICT",
+  "ENERGY","ROLLOUT","COST","SET","WHEN","ELSE","LOOP","END","FN",
+  "RETURN","PRINT","LIST","PUSH","SETAT","MODULE","RECORD","SETF",
+  "IMPORT","INTERFACE"]);
 const COMPILER_PATH = path.join(
   path.dirname(fileURLToPath(import.meta.url)),"..","selfhost","full.jerusalem");
 export function loadSelfCompiler(){
@@ -37,17 +46,21 @@ export function loadSelfCompiler(){
 }
 // Source lines cannot be embedded as string literals directly: the
 // frame parser rejects literal [ ] inside a frame, and Jerusalem
-// strings have no escapes. Encode those chars (and ') as chr() joins.
+// strings have no escapes. Encode those chars (and ') as control
+// placeholders 1/2/3; decode_lines in the compiler restores them.
 function encodeLine(line){
-  const parts=[];let cur="";
-  const flush=()=>{if(cur){parts.push(`'${cur}'`);cur="";}};
-  for(const ch of line){
-    if(ch==="["||ch==="]"||ch==="'"){
-      flush();parts.push(`chr(${ch.charCodeAt(0)})`);
-    }else cur+=ch;
-  }
-  flush();
-  return parts.length?parts.join(" + "):"''";
+  // Placeholder encoding: [ ] ' cannot appear in a frame string
+  // literal, so they travel as control chars 1/2/3 and the
+  // Jerusalem compiler decode_lines restores them. One literal
+  // per line (not chr() joins) keeps native arena use linear-ish:
+  // chr-join concat copies are retained by the arena and made
+  // native self-compile exceed the memory cap.
+  // Escape scheme: char 1 introduces a code (0=literal char 1,
+  // 1=[, 2=], 3='); other control chars pass through untouched.
+  const encoded=line.replaceAll("\u0001","\u00010")
+    .replaceAll("[","\u00011").replaceAll("]","\u00012")
+    .replaceAll("'","\u00013");
+  return `'${encoded}'`;
 }
 // Compiler program with `source` lines as its input_lines.
 export function selfCompilerProgram(source){
@@ -77,7 +90,12 @@ export async function compileWithSelfhost(source){
   return r.output[0];
 }
 export function runCompiledJs(js){
-  return new Function(`${js}\nreturn __out;`)();
+  // ASK/STOP halt via sentinel: output produced before the halt
+  // is the observable result (WAITING/STOPPED status bound).
+  return new Function(
+    `try{\n${js}\n}catch(e){`+
+    `if(e&&e.__jerusalem_halt)return __out;throw e;}`+
+    `\nreturn __out;`)();
 }
 export async function runWithSelfhost(source){
   return runCompiledJs(await compileWithSelfhost(source));

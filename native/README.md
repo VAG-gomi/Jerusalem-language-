@@ -1,4 +1,4 @@
-# native/ — Jerusalem native runtime (v0.47)
+# native/ — Jerusalem native runtime (v0.48)
 
 `jerusalem.c`: single-file C interpreter, own executable, no
 Node at run time. Mirrors the JS reference runtime semantics
