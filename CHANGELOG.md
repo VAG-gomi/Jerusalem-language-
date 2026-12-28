@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v0.43.0 — 2026-12-28
 Strong-autonomy selection: investigateAutonomously/coverageMap/
 selectInvariant — loop selects own domain+invariant from coverage map
 (UCB exploration + family novelty + findings exploitation), caller
