@@ -11,6 +11,20 @@ arrays, modules, objects, imports, standard library, signed packages.
 Name locked 2026-12-27. Strong language first, future JEPA-format
 Jerusalem model later. See JERUSALEM.md and REASON.md.
 
+## Repository family chain (two repositories)
+
+1. **Original Jerusalem (this repository)** —
+   [VAG-gomi/Jerusalem-language-](https://github.com/VAG-gomi/Jerusalem-language-)
+   — v0.52.0, MIT, npm `jerusalem-language`. Paused at v0.52.0; it is
+   the baseline and judge, unchanged by the rewrite.
+2. **Jerusalem Rewritten** —
+   [VAG-gomi/jerusalem-rewritten](https://github.com/VAG-gomi/jerusalem-rewritten)
+   — v0.4.0-candidate, public snapshot, UNLICENSED (no licence
+   granted; this repository's MIT licence was not copied into the
+   rewrite). Wasm+Blood rewrite with Jerusalem Plus organs bridged
+   in, organ by organ. Verdict WARN, owner eye UNJUDGED, not
+   production, not world language, no npm publish.
+
 ## Quick start
 
 Requires Node.js 18+.
